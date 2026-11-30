@@ -3,6 +3,7 @@ import { isDatabaseConfigured, query, withTransaction } from '../db.ts';
 import { ensureDatabaseReady } from '../migrate.ts';
 import { optionalAuth, requireAdmin } from '../auth.ts';
 import type { AuthRequest } from '../auth.ts';
+import { publishRealtimeEvent } from '../events.ts';
 import { placeCreateSchema, placeUpdateSchema } from '../validation.ts';
 import { mapPlaceRow } from '../mappers.ts';
 import type { DbPlaceRow } from '../mappers.ts';
@@ -165,7 +166,13 @@ router.post('/', requireAdmin, async (req: AuthRequest, res) => {
       ]
     );
 
-    res.status(201).json({ place: mapPlaceRow(inserted.rows[0]) });
+    const createdPlace = mapPlaceRow(inserted.rows[0]);
+    publishRealtimeEvent({
+      type: 'place:created',
+      scope: 'all',
+      payload: { placeId: createdPlace.id, name: createdPlace.name },
+    });
+    res.status(201).json({ place: createdPlace });
   } catch (error) {
     console.error('[Places POST]', error instanceof Error ? error.message : error);
     res.status(500).json({ error: 'Gagal menambahkan tempat baru.' });
@@ -281,7 +288,13 @@ router.put('/:id', requireAdmin, async (req: AuthRequest, res) => {
       ]
     );
 
-    res.json({ place: mapPlaceRow(updated.rows[0]) });
+    const updatedPlace = mapPlaceRow(updated.rows[0]);
+    publishRealtimeEvent({
+      type: 'place:updated',
+      scope: 'all',
+      payload: { placeId: updatedPlace.id, name: updatedPlace.name },
+    });
+    res.json({ place: updatedPlace });
   } catch (error) {
     console.error('[Places PUT]', error instanceof Error ? error.message : error);
     res.status(500).json({ error: 'Gagal mengubah data tempat.' });
@@ -310,6 +323,11 @@ router.delete('/:id', requireAdmin, async (req: AuthRequest, res) => {
       return;
     }
 
+    publishRealtimeEvent({
+      type: 'place:deleted',
+      scope: 'all',
+      payload: { placeId: deleted.id },
+    });
     res.json({ deletedId: deleted.id });
   } catch (error) {
     const pgCode =

@@ -13,11 +13,13 @@ import {
   EyeOff,
   LogIn,
   KeyRound,
+  HelpCircle,
 } from 'lucide-react';
 
 export const AuthModal: React.FC = () => {
   const {
     dbReady,
+    dbError,
     isAuthModalOpen,
     authModalMode,
     authModalPresetEmail,
@@ -36,16 +38,20 @@ export const AuthModal: React.FC = () => {
   const [name, setName] = useState('');
   const [occupation, setOccupation] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [adminSetupMode, setAdminSetupMode] = useState(false);
+  const [forgotPasswordMode, setForgotPasswordMode] = useState(false);
   const [setupToken, setSetupToken] = useState('');
 
   useEffect(() => {
     if (isAuthModalOpen) {
       setErrorMsg('');
+      setInfoMsg('');
       setShowPassword(false);
       setIsSubmitting(false);
       setAdminSetupMode(false);
+      setForgotPasswordMode(false);
       setSetupToken('');
       if (authModalPresetEmail) {
         setEmail(authModalPresetEmail);
@@ -58,7 +64,7 @@ export const AuthModal: React.FC = () => {
   }, [isAuthModalOpen, authModalMode, authModalPresetEmail]);
 
   useEffect(() => {
-    if (!isAuthModalOpen || !dbReady || authModalMode !== 'login') return;
+    if (!isAuthModalOpen || !dbReady || authModalMode !== 'login' || forgotPasswordMode) return;
     if (email.trim().toLowerCase() !== 'admin@javera.id') return;
 
     let active = true;
@@ -69,7 +75,7 @@ export const AuthModal: React.FC = () => {
         if (status.setupLocked) {
           setAdminSetupMode(false);
           setErrorMsg(
-            'Login admin@javera.id belum diaktifkan di server. Tambahkan ADMIN_PASSCODE (atau ADMIN_SETUP_TOKEN) pada menu Secrets AI Studio, klik Apply Changes, lalu coba masuk kembali.'
+            'Login admin@javera.id belum diaktifkan di server. Tambahkan ADMIN_PASSCODE (atau ADMIN_SETUP_TOKEN) pada menu Secrets AI Studio, lalu restart server.'
           );
         } else if (!status.envConfigured && status.setupTokenConfigured && !status.adminClaimed) {
           setAdminSetupMode(true);
@@ -83,7 +89,7 @@ export const AuthModal: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [isAuthModalOpen, dbReady, authModalMode, email]);
+  }, [isAuthModalOpen, dbReady, authModalMode, forgotPasswordMode, email]);
 
   useEffect(() => {
     if (!isAuthModalOpen) return;
@@ -99,6 +105,35 @@ export const AuthModal: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setInfoMsg('');
+
+    if (!dbReady) {
+      setErrorMsg(
+        dbError ||
+          'Koneksi ke Neon PostgreSQL belum aktif. Periksa DATABASE_URL di konfigurasi Secrets server.'
+      );
+      return;
+    }
+
+    if (forgotPasswordMode) {
+      const cleanEmail = email.trim();
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setErrorMsg('Silakan masukkan alamat Gmail atau email yang valid.');
+        return;
+      }
+      setIsSubmitting(true);
+      try {
+        const res = await javeraApi.forgotPassword(cleanEmail);
+        setInfoMsg(res.message);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof ApiError ? err.message : 'Gagal memproses permintaan lupa kata sandi.'
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
 
     if (adminSetupMode) {
       if (!setupToken.trim()) {
@@ -152,7 +187,7 @@ export const AuthModal: React.FC = () => {
           setErrorMsg(
             err.code === 'ADMIN_SETUP_LOCKED' || err.message.includes('ADMIN_PASSCODE')
               ? err.message
-              : 'Login admin@javera.id ditolak (403) karena ADMIN_PASSCODE atau ADMIN_SETUP_TOKEN belum diaktifkan di Secrets server (atau Apply Changes belum dijalankan).'
+              : 'Login admin@javera.id ditolak (403) karena ADMIN_PASSCODE atau ADMIN_SETUP_TOKEN belum diaktifkan di Secrets server.'
           );
         } else {
           setErrorMsg(
@@ -164,11 +199,11 @@ export const AuthModal: React.FC = () => {
       }
     } else {
       const cleanEmail = email.trim();
-      if (!name.trim() || !cleanEmail) {
-        setErrorMsg('Nama lengkap dan alamat email wajib diisi.');
+      if (!name.trim() || name.trim().length < 2) {
+        setErrorMsg('Nama lengkap minimal 2 karakter.');
         return;
       }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         setErrorMsg('Format alamat email/Gmail tidak valid.');
         return;
       }
@@ -193,7 +228,9 @@ export const AuthModal: React.FC = () => {
   const handleFillAccount = (type: 'user' | 'admin') => {
     openAuthModal('login');
     setAdminSetupMode(false);
+    setForgotPasswordMode(false);
     setErrorMsg('');
+    setInfoMsg('');
     if (type === 'admin') {
       setEmail('admin@javera.id');
       setPassword('');
@@ -203,9 +240,9 @@ export const AuthModal: React.FC = () => {
     }
   };
 
-  const handleQuickCitizenDemo = () => {
+  const handleQuickCitizenDemo = async () => {
     closeAuthModal();
-    switchRole('user');
+    await switchRole('user');
   };
 
   return (
@@ -227,7 +264,9 @@ export const AuthModal: React.FC = () => {
             </div>
             <div>
               <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                {adminSetupMode
+                {forgotPasswordMode
+                  ? 'Pemulihan Kata Sandi'
+                  : adminSetupMode
                   ? 'Atur Kata Sandi Admin Pertama Kali'
                   : authModalMode === 'login'
                   ? 'Masuk ke Akun JAVERA'
@@ -257,10 +296,13 @@ export const AuthModal: React.FC = () => {
               type="button"
               onClick={() => {
                 setAdminSetupMode(false);
+                setForgotPasswordMode(false);
+                setErrorMsg('');
+                setInfoMsg('');
                 openAuthModal('login');
               }}
               className={`py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                authModalMode === 'login'
+                authModalMode === 'login' && !forgotPasswordMode
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -271,10 +313,13 @@ export const AuthModal: React.FC = () => {
               type="button"
               onClick={() => {
                 setAdminSetupMode(false);
+                setForgotPasswordMode(false);
+                setErrorMsg('');
+                setInfoMsg('');
                 openAuthModal('register');
               }}
               className={`py-2 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                authModalMode === 'register'
+                authModalMode === 'register' && !forgotPasswordMode
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -286,13 +331,25 @@ export const AuthModal: React.FC = () => {
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {!dbReady && (
+            <div className="p-3 text-xs bg-amber-50 border border-amber-200 text-amber-900 rounded-xl font-medium">
+              {dbError || 'Database Neon PostgreSQL belum aktif. Login membutuhkan koneksi database.'}
+            </div>
+          )}
+
           {errorMsg && (
             <div className="p-3 text-xs bg-rose-50 border border-rose-200 text-rose-700 rounded-xl font-medium">
               {errorMsg}
             </div>
           )}
 
-          {authModalMode === 'register' && !adminSetupMode && (
+          {infoMsg && (
+            <div className="p-3 text-xs bg-blue-50 border border-blue-200 text-blue-800 rounded-xl font-medium leading-relaxed">
+              {infoMsg}
+            </div>
+          )}
+
+          {authModalMode === 'register' && !adminSetupMode && !forgotPasswordMode && (
             <>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -341,13 +398,13 @@ export const AuthModal: React.FC = () => {
                 disabled={adminSetupMode}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="josesimbolon11@gmail.com atau admin@javera.id"
+                placeholder="emailanda@gmail.com atau admin@javera.id"
                 className="w-full pl-9 pr-3 py-2.5 text-xs bg-slate-50 focus:bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-900 font-medium disabled:opacity-75"
               />
             </div>
           </div>
 
-          {adminSetupMode && (
+          {adminSetupMode && !forgotPasswordMode && (
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 Token Setup Admin (ADMIN_SETUP_TOKEN) *
@@ -367,43 +424,79 @@ export const AuthModal: React.FC = () => {
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              {adminSetupMode ? 'Buat Kata Sandi Admin Baru *' : 'Kata Sandi *'}
-            </label>
-            <div className="relative">
-              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={
-                  adminSetupMode
-                    ? 'Minimal 6 karakter...'
-                    : 'Masukkan kata sandi...'
-                }
-                className="w-full pl-9 pr-10 py-2.5 text-xs bg-slate-50 focus:bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-900 font-medium"
-              />
+          {!forgotPasswordMode && (
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-bold text-slate-700">
+                  {adminSetupMode ? 'Buat Kata Sandi Admin Baru *' : 'Kata Sandi *'}
+                </label>
+                {authModalMode === 'login' && !adminSetupMode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotPasswordMode(true);
+                      setErrorMsg('');
+                      setInfoMsg('');
+                    }}
+                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <HelpCircle className="w-3 h-3" />
+                    <span>Lupa kata sandi?</span>
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={
+                    adminSetupMode
+                      ? 'Minimal 6 karakter...'
+                      : 'Masukkan kata sandi...'
+                  }
+                  className="w-full pl-9 pr-10 py-2.5 text-xs bg-slate-50 focus:bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-900 font-medium"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {forgotPasswordMode && (
+            <div className="flex items-center justify-between text-xs">
               <button
                 type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                onClick={() => {
+                  setForgotPasswordMode(false);
+                  setErrorMsg('');
+                  setInfoMsg('');
+                }}
+                className="font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"
               >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                ← Kembali ke Login
               </button>
             </div>
-          </div>
+          )}
 
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || !dbReady}
             className="w-full py-2.5 px-4 bg-slate-900 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-xs rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
           >
             <span>
               {isSubmitting
                 ? 'Memproses...'
+                : forgotPasswordMode
+                ? 'Kirim Permintaan Pemulihan'
                 : adminSetupMode
                 ? 'Simpan Kata Sandi & Masuk Admin'
                 : authModalMode === 'login'
@@ -413,7 +506,7 @@ export const AuthModal: React.FC = () => {
             <ArrowRight className="w-4 h-4" />
           </button>
 
-          {/* Akun Uji Coba & Akses Cepat */}
+          {/* Akses Cepat & Pengelola (hanya menggunakan backend DB asli) */}
           <div className="pt-4 border-t border-slate-100 space-y-2.5">
             <div className="flex items-center justify-between text-[11px]">
               <span className="font-bold text-slate-700 flex items-center gap-1.5">
@@ -443,8 +536,9 @@ export const AuthModal: React.FC = () => {
                   </button>
                   <button
                     type="button"
+                    disabled={!dbReady}
                     onClick={handleQuickCitizenDemo}
-                    className="flex-1 py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                    className="flex-1 py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Masuk 1-Klik
                   </button>
@@ -469,18 +563,6 @@ export const AuthModal: React.FC = () => {
                   >
                     Isi Email Admin
                   </button>
-                  {!dbReady && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        closeAuthModal();
-                        switchRole('admin');
-                      }}
-                      className="flex-1 py-1.5 px-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Pratinjau
-                    </button>
-                  )}
                 </div>
               </div>
             </div>

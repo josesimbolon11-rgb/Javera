@@ -30,11 +30,16 @@ export const ProfileView: React.FC = () => {
     unreadNotificationsCount,
     setIsNotificationOpen,
     bookings,
-    setCurrentPage
+    setCurrentPage,
+    changeUserPassword,
+    showToast
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'favorites' | 'history' | 'reviews' | 'bookings'>('favorites');
-
+  const [showPasswordForm, setShowPasswordForm] = useState(false);
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
 
   if (!currentUser) {
     return (
@@ -71,7 +76,28 @@ export const ProfileView: React.FC = () => {
 
   // User's bookings
   const userBookings = bookings.filter((b) => b.userId === currentUser.id || b.userEmail === currentUser.email);
-  const activeBookingsCount = userBookings.filter((b) => ['menunggu_konfirmasi', 'dikonfirmasi'].includes(b.status)).length;
+  const activeBookingsCount = userBookings.filter((b) =>
+    ['belum_dibooking', 'sedang_diproses', 'sudah_dibooking', 'menunggu_konfirmasi', 'dikonfirmasi'].includes(b.status)
+  ).length;
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPw.trim().length < 6) {
+      showToast('Kata sandi baru minimal 6 karakter.', 'warning');
+      return;
+    }
+    setPwSaving(true);
+    try {
+      await changeUserPassword(currentPw, newPw.trim());
+      setCurrentPw('');
+      setNewPw('');
+      setShowPasswordForm(false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Gagal memperbarui kata sandi.', 'error');
+    } finally {
+      setPwSaving(false);
+    }
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-6 sm:space-y-8">
@@ -108,7 +134,16 @@ export const ProfileView: React.FC = () => {
         </div>
 
         {/* Action button */}
-        <div className="w-full md:w-auto pt-3 border-t border-slate-100 md:border-0 md:pt-0 flex items-center justify-end gap-2.5">
+        <div className="w-full md:w-auto pt-3 border-t border-slate-100 md:border-0 md:pt-0 flex items-center justify-end gap-2.5 flex-wrap">
+          {currentUser.role !== 'admin' && (
+            <button
+              type="button"
+              onClick={() => setShowPasswordForm(!showPasswordForm)}
+              className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl transition-colors cursor-pointer"
+            >
+              Ubah Sandi
+            </button>
+          )}
           <button
             onClick={() => setIsNotificationOpen(true)}
             className="px-3.5 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100/80 border border-blue-200/80 rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -130,6 +165,50 @@ export const ProfileView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {showPasswordForm && currentUser.role !== 'admin' && (
+        <form
+          onSubmit={handlePasswordChange}
+          className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 max-w-lg"
+        >
+          <h3 className="text-sm font-bold text-slate-900">Ubah Kata Sandi Akun</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input
+              type="password"
+              required
+              value={currentPw}
+              onChange={(e) => setCurrentPw(e.target.value)}
+              placeholder="Kata sandi saat ini"
+              className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+            <input
+              type="password"
+              required
+              minLength={6}
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+              placeholder="Kata sandi baru (min. 6)"
+              className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={pwSaving}
+              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+            >
+              {pwSaving ? 'Menyimpan...' : 'Simpan Sandi Baru'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPasswordForm(false)}
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+            >
+              Batal
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Profile Metric Summary */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-4">

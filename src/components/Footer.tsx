@@ -1,7 +1,7 @@
 import React from 'react';
 import { useApp } from '../context/AppContext';
 import { Compass, MapPin, Heart, ExternalLink, ShieldCheck } from 'lucide-react';
-import { JAKARTA_REGIONS } from '../data/mockData';
+import { JAKARTA_REGIONS } from '../constants/jakarta';
 
 export const Footer: React.FC = () => {
   const { setCurrentPage, setCategoryFilter, setRegionFilter, categories, switchRole } = useApp();

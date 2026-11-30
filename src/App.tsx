@@ -27,7 +27,7 @@ import { MyBookingsView } from './views/MyBookingsView';
 import { BookingModal } from './components/BookingModal';
 
 const MainContent: React.FC = () => {
-  const { currentPage } = useApp();
+  const { currentPage, dbReady, dbError, isLoading } = useApp();
   const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -68,24 +68,39 @@ const MainContent: React.FC = () => {
         </div>
       )}
 
+      {/* Database Unavailable Notice */}
+      {!isLoading && !dbReady && dbError && (
+        <div className="bg-rose-50 border-b border-rose-200 text-rose-900 px-4 py-2.5 text-xs md:text-sm text-center">
+          {dbError}
+        </div>
+      )}
+
       {/* Top Multi-Role Switcher Bar (Pengguna & Admin JAVERA) */}
       <RoleSwitcherBar />
 
       <Navbar 
         mobileMenuOpen={mobileMenuOpen} 
-        setMobileMenuOpen={setMobileMenuOpen} 
+        setMobileMenuOpen={setMobileMenuOpen}
       />
 
       <main className="flex-1 pb-16 md:pb-0">
-        {currentPage === 'home' && <HomeView />}
-        {currentPage === 'explore' && <ExploreView />}
-        {currentPage === 'map' && <MapViewPage />}
-        {currentPage === 'booking' && <BookingView />}
-        {currentPage === 'my-bookings' && <MyBookingsView />}
-        {currentPage === 'detail' && <DetailView />}
-        {currentPage === 'profile' && <ProfileView />}
-        {currentPage === 'admin' && <AdminView />}
-        {currentPage === 'about' && <AboutView />}
+        {isLoading ? (
+          <div className="max-w-7xl mx-auto px-4 py-20 text-center text-sm font-medium text-slate-500">
+            Memuat data direktori JAVERA dari database...
+          </div>
+        ) : (
+          <>
+            {currentPage === 'home' && <HomeView />}
+            {currentPage === 'explore' && <ExploreView />}
+            {currentPage === 'map' && <MapViewPage />}
+            {currentPage === 'booking' && <BookingView />}
+            {currentPage === 'my-bookings' && <MyBookingsView />}
+            {currentPage === 'detail' && <DetailView />}
+            {currentPage === 'profile' && <ProfileView />}
+            {currentPage === 'admin' && <AdminView />}
+            {currentPage === 'about' && <AboutView />}
+          </>
+        )}
       </main>
 
       <Footer />

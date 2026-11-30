@@ -10,13 +10,12 @@ import {
   BookingStatus,
 } from '../types';
 import {
-  INITIAL_PLACES,
-  CATEGORIES as DEFAULT_CATEGORIES,
-  INITIAL_REVIEWS,
-  INITIAL_USERS,
-  INITIAL_BOOKINGS,
-} from '../data/mockData';
-import { ApiError, javeraApi, setApiAuthToken } from '../lib/api';
+  API_BASE,
+  AdminStatsResponse,
+  ApiError,
+  javeraApi,
+  setApiAuthToken,
+} from '../lib/api';
 
 interface ToastMessage {
   id: string;
@@ -46,6 +45,8 @@ export type AdminTab =
 interface AppContextType {
   // Backend connection state
   dbReady: boolean;
+  isLoading: boolean;
+  dbError: string | null;
 
   // Places state & CRUD
   places: Place[];
@@ -53,6 +54,7 @@ interface AppContextType {
   reviews: Review[];
   users: User[];
   currentUser: User | null;
+  adminStats: AdminStatsResponse['stats'] | null;
 
   // Navigation & View
   currentPage: AppPage;
@@ -75,7 +77,7 @@ interface AppContextType {
     rating: number,
     comment: string,
     visitType?: Review['visitType']
-  ) => void;
+  ) => Promise<void>;
   loginUser: (email: string, password?: string) => Promise<boolean>;
   registerUser: (
     name: string,
@@ -84,19 +86,29 @@ interface AppContextType {
     occupation?: string
   ) => Promise<boolean>;
   setupAdminPassword: (password: string, setupToken?: string) => Promise<boolean>;
-  logoutUser: () => void;
-  switchRole: (role: 'user' | 'admin') => void;
+  changeUserPassword: (currentPassword: string, newPassword: string) => Promise<string>;
+  logoutUser: () => Promise<void>;
+  switchRole: (role: 'user' | 'admin') => Promise<void>;
 
   // Admin Operations
   createPlace: (
     place: Omit<Place, 'id' | 'createdAt' | 'slug' | 'rating' | 'reviewCount'>
-  ) => void;
-  updatePlace: (id: string, updatedData: Partial<Place>) => void;
-  deletePlace: (id: string) => void;
-  deleteReview: (reviewId: string) => void;
-  createCategory: (category: CategoryInfo) => void;
-  deleteCategory: (categoryId: string) => void;
-  resetAllDataToDefault: () => void;
+  ) => Promise<boolean>;
+  updatePlace: (id: string, updatedData: Partial<Place>) => Promise<boolean>;
+  deletePlace: (id: string) => Promise<void>;
+  deleteReview: (reviewId: string) => Promise<void>;
+  createCategory: (category: CategoryInfo) => Promise<boolean>;
+  updateCategory: (id: string, updatedData: Partial<CategoryInfo>) => Promise<boolean>;
+  deleteCategory: (categoryId: string) => Promise<void>;
+  sendAdminNotification: (payload: {
+    title: string;
+    message: string;
+    targetRole: 'all' | 'user' | 'admin';
+    type?: 'recommendation' | 'system' | 'place' | 'booking';
+    linkPlaceId?: string;
+  }) => Promise<boolean>;
+  deleteNotification: (id: string) => Promise<void>;
+  resetAllDataToDefault: () => Promise<void>;
 
   // Booking Feature Operations
   bookings: BookingRecord[];
@@ -106,14 +118,14 @@ interface AppContextType {
       'id' | 'bookingCode' | 'createdAt' | 'updatedAt' | 'status' | 'statusHistory'
     >
   ) => Promise<BookingRecord>;
-  cancelBooking: (bookingId: string, reason?: string) => void;
+  cancelBooking: (bookingId: string, reason?: string) => Promise<void>;
   updateBookingStatus: (
     bookingId: string,
     status: BookingStatus,
     note?: string,
     adminNotes?: string,
     rejectionReason?: string
-  ) => void;
+  ) => Promise<void>;
   selectedBookingId: string | null;
   setSelectedBookingId: (id: string | null) => void;
   isBookingModalOpen: boolean;
@@ -135,11 +147,11 @@ interface AppContextType {
   ) => void;
   dismissToast: (id: string) => void;
 
-  // Admin Notifications & Deep-Link Routing
+  // Notifications & Deep-Link Routing
   notifications: AdminNotification[];
   unreadNotificationsCount: number;
-  markNotificationAsRead: (id: string) => void;
-  markAllNotificationsAsRead: () => void;
+  markNotificationAsRead: (id: string) => Promise<void>;
+  markAllNotificationsAsRead: () => Promise<void>;
   isNotificationOpen: boolean;
   setIsNotificationOpen: (open: boolean) => void;
   adminActiveTab: AdminTab;
@@ -153,97 +165,19 @@ interface AppContextType {
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
-const INITIAL_FALLBACK_NOTIFICATIONS: AdminNotification[] = [
-  {
-    id: 'notif-user-booking-1',
-    title: 'Booking Museum MACAN Disetujui',
-    message:
-      'Reservasi JAV-202610-4C9D di Museum MACAN telah disetujui admin@javera.id. E-tiket Anda sudah aktif.',
-    time: '10 mnt lalu',
-    type: 'booking',
-    isRead: false,
-    targetRole: 'user',
-    linkBookingId: 'bkg-2',
-  },
-  {
-    id: 'notif-user-1',
-    title: 'Rekomendasi Ruang Terbuka Hijau',
-    message:
-      'Tebet Eco Park membuka fasilitas ramah anak & kanopi Infinity Link Bridge untuk kunjungan akhir pekan.',
-    time: '15 mnt lalu',
-    type: 'recommendation',
-    isRead: false,
-    targetRole: 'user',
-    linkPlaceId: 'taman-11',
-  },
-  {
-    id: 'notif-user-booking-2',
-    title: 'Booking Perpusnas Menunggu Konfirmasi',
-    message:
-      'Formulir reservasi JAV-202610-8A1B ke Perpustakaan Nasional RI sedang dalam antrean konfirmasi admin.',
-    time: '1 jam lalu',
-    type: 'booking',
-    isRead: true,
-    targetRole: 'user',
-    linkBookingId: 'bkg-1',
-  },
-  {
-    id: 'notif-user-rec-2',
-    title: 'Rekomendasi Ruang Baca & Riset',
-    message:
-      'Perpustakaan Nasional RI Lt. 21 menyediakan ruang belajar hening ber-AC gratis dengan panorama Monas.',
-    time: '3 jam lalu',
-    type: 'recommendation',
-    isRead: true,
-    targetRole: 'user',
-    linkPlaceId: 'perpustakaan-1',
-  },
-  {
-    id: 'notif-1',
-    title: 'Ulasan Pengunjung Baru',
-    message:
-      '3 ulasan warga baru masuk di Tebet Eco Park & Perpusnas siap untuk dimoderasi.',
-    time: '10 mnt lalu',
-    type: 'review',
-    isRead: false,
-    targetRole: 'admin',
-    linkTab: 'reviews',
-  },
-  {
-    id: 'notif-2',
-    title: 'Tempat Draf Siap Tinjau',
-    message:
-      'Data tempat publik berstatus Draft internal siap diperiksa dan diterbitkan.',
-    time: '1 jam lalu',
-    type: 'place',
-    isRead: false,
-    targetRole: 'admin',
-    linkTab: 'places',
-  },
-  {
-    id: 'notif-3',
-    title: 'Sinkronisasi 9 Kategori Selesai',
-    message:
-      '180 tempat publik di seluruh 5 wilayah DKI Jakarta terverifikasi dan aktif di peta.',
-    time: '5 jam lalu',
-    type: 'system',
-    isRead: true,
-    targetRole: 'admin',
-  },
-];
-
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [dbReady, setDbReady] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [dbError, setDbError] = useState<string | null>(null);
 
-  const [places, setPlaces] = useState<Place[]>(INITIAL_PLACES);
-  const [categories, setCategories] = useState<CategoryInfo[]>(DEFAULT_CATEGORIES);
-  const [reviews, setReviews] = useState<Review[]>(INITIAL_REVIEWS);
-  const [users, setUsers] = useState<User[]>(INITIAL_USERS);
-  const [currentUser, setCurrentUser] = useState<User | null>(INITIAL_USERS[1]);
-  const [bookings, setBookings] = useState<BookingRecord[]>(INITIAL_BOOKINGS);
-  const [notifications, setNotifications] = useState<AdminNotification[]>(
-    INITIAL_FALLBACK_NOTIFICATIONS
-  );
+  const [places, setPlaces] = useState<Place[]>([]);
+  const [categories, setCategories] = useState<CategoryInfo[]>([]);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [adminStats, setAdminStats] = useState<AdminStatsResponse['stats'] | null>(null);
 
   const [currentPage, setCurrentPageState] = useState<AppPage>('home');
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
@@ -281,7 +215,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setToasts((prev) => [...prev, { id, message, type }]);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4000);
+      }, 4500);
     },
     []
   );
@@ -290,17 +224,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Sync user-scoped / role-scoped data after authentication against Neon PostgreSQL
-  const syncSessionDataFromApi = useCallback(async (user: User, token: string) => {
-    setApiAuthToken(token);
+  // Sync user-scoped / role-scoped data strictly from Neon PostgreSQL
+  const syncSessionDataFromApi = useCallback(async (user: User, token: string | null) => {
+    if (token !== null) {
+      setApiAuthToken(token);
+    }
     setCurrentUser(user);
 
     const isAdmin = user.role === 'admin';
-    const [placesRes, bookingsRes, notifRes, usersRes] = await Promise.allSettled([
+    const [placesRes, bookingsRes, notifRes, usersRes, statsRes] = await Promise.allSettled([
       javeraApi.getPlaces(),
       isAdmin ? javeraApi.getAdminBookings() : javeraApi.getMyBookings(),
       javeraApi.getNotifications(),
       isAdmin ? javeraApi.getUsers() : Promise.resolve(null),
+      isAdmin ? javeraApi.getAdminStats() : Promise.resolve(null),
     ]);
 
     if (placesRes.status === 'fulfilled') setPlaces(placesRes.value.places);
@@ -308,30 +245,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (notifRes.status === 'fulfilled') setNotifications(notifRes.value.notifications);
     if (usersRes.status === 'fulfilled' && usersRes.value) {
       setUsers(usersRes.value.users);
+    } else if (!isAdmin) {
+      setUsers([]);
+    }
+    if (statsRes.status === 'fulfilled' && statsRes.value) {
+      setAdminStats(statsRes.value.stats);
+    } else if (!isAdmin) {
+      setAdminStats(null);
     }
   }, []);
 
-  // Boot sequence: check backend health & load PostgreSQL data if DATABASE_URL is configured
+  // Boot sequence: check Neon DB health, load public directory, and restore existing HttpOnly cookie session
   useEffect(() => {
     let active = true;
 
     const bootstrapBackend = async () => {
+      setIsLoading(true);
       try {
         const health = await javeraApi.getHealth();
         if (!active) return;
 
+        if (health.backendReachable === false) {
+          setDbReady(false);
+          setDbError(
+            health.error || 'Server backend Express (/api/health) tidak merespons JSON yang valid.'
+          );
+          setIsLoading(false);
+          return;
+        }
+
         if (!health.databaseConfigured || !health.databaseConnected) {
           setDbReady(false);
+          setDbError(
+            health.error ||
+              (health.databaseConfigured
+                ? `Koneksi Neon PostgreSQL gagal${health.pgCode ? ` (kode ${health.pgCode})` : ''}${health.safeReason ? `: ${health.safeReason}` : '.'}`
+                : 'Environment variable DATABASE_URL belum terbaca di process.env server.')
+          );
+          setIsLoading(false);
           return;
         }
 
         setDbReady(true);
+        setDbError(null);
 
-        const [placesRes, catRes, revRes, demoRes] = await Promise.allSettled([
+        const [placesRes, catRes, revRes, meRes] = await Promise.allSettled([
           javeraApi.getPlaces(),
           javeraApi.getCategories(),
           javeraApi.getReviews(),
-          javeraApi.loginDemoUser(),
+          javeraApi.getMe(),
         ]);
 
         if (!active) return;
@@ -340,11 +302,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (catRes.status === 'fulfilled') setCategories(catRes.value.categories);
         if (revRes.status === 'fulfilled') setReviews(revRes.value.reviews);
 
-        if (demoRes.status === 'fulfilled') {
-          await syncSessionDataFromApi(demoRes.value.user, demoRes.value.token);
+        if (meRes.status === 'fulfilled') {
+          await syncSessionDataFromApi(meRes.value.user, null);
         }
-      } catch {
-        if (active) setDbReady(false);
+      } catch (err) {
+        if (active) {
+          setDbReady(false);
+          setDbError(
+            err instanceof Error
+              ? err.message
+              : 'Gagal terhubung ke server backend JAVERA.'
+          );
+        }
+      } finally {
+        if (active) setIsLoading(false);
       }
     };
 
@@ -354,20 +325,113 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [syncSessionDataFromApi]);
 
+  // Real-time synchronization via SSE + visibility-aware fallback polling
+  useEffect(() => {
+    if (!dbReady || !currentUser) return;
+
+    const isAdmin = currentUser.role === 'admin';
+    let isMounted = true;
+
+    const refreshAllUserScoped = async (reason?: string) => {
+      try {
+        const [bookingsRes, notifRes, placesRes, catRes, revRes, usersRes, statsRes] =
+          await Promise.allSettled([
+            isAdmin ? javeraApi.getAdminBookings() : javeraApi.getMyBookings(),
+            javeraApi.getNotifications(),
+            reason === 'place' || !reason ? javeraApi.getPlaces() : Promise.resolve(null),
+            reason === 'category' || !reason ? javeraApi.getCategories() : Promise.resolve(null),
+            reason === 'review' || !reason ? javeraApi.getReviews() : Promise.resolve(null),
+            isAdmin ? javeraApi.getUsers() : Promise.resolve(null),
+            isAdmin ? javeraApi.getAdminStats() : Promise.resolve(null),
+          ]);
+
+        if (!isMounted) return;
+        if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.bookings);
+        if (notifRes.status === 'fulfilled') setNotifications(notifRes.value.notifications);
+        if (placesRes.status === 'fulfilled' && placesRes.value) setPlaces(placesRes.value.places);
+        if (catRes.status === 'fulfilled' && catRes.value) setCategories(catRes.value.categories);
+        if (revRes.status === 'fulfilled' && revRes.value) setReviews(revRes.value.reviews);
+        if (usersRes.status === 'fulfilled' && usersRes.value) setUsers(usersRes.value.users);
+        if (statsRes.status === 'fulfilled' && statsRes.value) setAdminStats(statsRes.value.stats);
+      } catch {
+        // Ignore transient background refresh failures
+      }
+    };
+
+    let eventSource: EventSource | null = null;
+    try {
+      eventSource = new EventSource(`${API_BASE}/events/stream`, {
+        withCredentials: true,
+      });
+
+      const handleBookingCreated = () => {
+        refreshAllUserScoped('booking');
+        if (isAdmin) {
+          showToast('Permintaan booking baru masuk secara real-time!', 'info');
+        }
+      };
+
+      const handleBookingUpdated = () => {
+        refreshAllUserScoped('booking');
+        if (!isAdmin) {
+          showToast('Status booking Anda baru saja diperbarui.', 'info');
+        }
+      };
+
+      const handlePlaceChanged = () => {
+        refreshAllUserScoped('place');
+      };
+
+      const handleCategoryChanged = () => {
+        refreshAllUserScoped('category');
+      };
+
+      const handleReviewChanged = () => {
+        refreshAllUserScoped('review');
+      };
+
+      const handleNotificationNew = () => {
+        refreshAllUserScoped('notification');
+      };
+
+      eventSource.addEventListener('booking:created', handleBookingCreated);
+      eventSource.addEventListener('booking:updated', handleBookingUpdated);
+      eventSource.addEventListener('place:created', handlePlaceChanged);
+      eventSource.addEventListener('place:updated', handlePlaceChanged);
+      eventSource.addEventListener('place:deleted', handlePlaceChanged);
+      eventSource.addEventListener('category:changed', handleCategoryChanged);
+      eventSource.addEventListener('review:changed', handleReviewChanged);
+      eventSource.addEventListener('notification:new', handleNotificationNew);
+    } catch {
+      // Fallback polling below handles environments without SSE
+    }
+
+    const pollInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshAllUserScoped();
+      }
+    }, 15000);
+
+    return () => {
+      isMounted = false;
+      clearInterval(pollInterval);
+      eventSource?.close();
+    };
+  }, [dbReady, currentUser, showToast]);
+
   const visibleNotifications = useMemo(() => {
-    const isAdminSession = currentUser?.role === 'admin' || currentPage === 'admin';
+    const isAdminSession = currentUser?.role === 'admin' && currentPage === 'admin';
+    const isAdminUser = currentUser?.role === 'admin';
     return notifications.filter((notif) => {
       if (notif.userId && notif.userId !== currentUser?.id) {
         return false;
       }
-      if (isAdminSession) {
+      if (isAdminUser || isAdminSession) {
         return !notif.targetRole || notif.targetRole === 'admin' || notif.targetRole === 'all';
       }
       const isUserAudience =
         !notif.targetRole || notif.targetRole === 'user' || notif.targetRole === 'all';
-      const isAllowedType =
-        notif.type === 'booking' || notif.type === 'recommendation';
-      return isUserAudience && isAllowedType;
+      return isUserAudience;
     });
   }, [notifications, currentUser, currentPage]);
 
@@ -382,129 +446,307 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     []
   );
 
-  const closeAuthModal = () => {
+  const closeAuthModal = useCallback(() => {
     setIsAuthModalOpen(false);
     setAuthModalPresetEmail('');
+  }, []);
+
+  const setCurrentPage = useCallback(
+    (page: AppPage) => {
+      if (page === 'admin' && currentUser?.role !== 'admin') {
+        setPendingPageAfterAuth('admin');
+        openAuthModal('login', 'admin@javera.id');
+        showToast(
+          'Akses Panel Admin memerlukan verifikasi akun admin@javera.id.',
+          'info'
+        );
+        return;
+      }
+      if ((page === 'booking' || page === 'my-bookings') && !currentUser) {
+        setPendingPageAfterAuth(page);
+        openAuthModal('login');
+        showToast(
+          'Silakan masuk terlebih dahulu untuk mengakses fitur reservasi tempat.',
+          'warning'
+        );
+        return;
+      }
+      setCurrentPageState(page);
+    },
+    [currentUser, openAuthModal, showToast]
+  );
+
+  const openPlaceDetail = async (placeId: string) => {
+    setSelectedPlaceId(placeId);
+    setCurrentPageState('detail');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (currentUser && dbReady) {
+      try {
+        const { user } = await javeraApi.recordHistory(placeId);
+        setCurrentUser(user);
+      } catch {
+        // Ignore non-blocking history sync error
+      }
+    }
   };
 
-  const setCurrentPage = (page: AppPage) => {
-    if (page === 'admin' && dbReady && currentUser?.role !== 'admin') {
-      setPendingPageAfterAuth('admin');
-      openAuthModal('login', 'admin@javera.id');
-      showToast(
-        'Silakan masuk menggunakan akun admin@javera.id untuk membuka Panel Admin.',
-        'info'
-      );
+  const resetFilters = () => {
+    setFilterState(defaultFilterState);
+  };
+
+  const setCategoryFilter = (categoryId: string) => {
+    setFilterState({ ...defaultFilterState, category: categoryId });
+    setCurrentPageState('explore');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const setRegionFilter = (region: string) => {
+    setFilterState({ ...defaultFilterState, region });
+    setCurrentPageState('explore');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const isFavorite = (placeId: string): boolean => {
+    if (!currentUser) return false;
+    return currentUser.favorites.includes(placeId);
+  };
+
+  const toggleFavorite = async (placeId: string) => {
+    if (!currentUser) {
+      openAuthModal('login');
+      showToast('Silakan masuk terlebih dahulu untuk menyimpan tempat favorit.', 'info');
       return;
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    setCurrentPageState(page);
+
+    if (!dbReady) {
+      showToast('Database Neon PostgreSQL belum terhubung.', 'error');
+      return;
+    }
+
+    try {
+      const { user, added } = await javeraApi.toggleFavorite(placeId);
+      setCurrentUser(user);
+      showToast(
+        added ? 'Berhasil ditambahkan ke Favorit!' : 'Dihapus dari daftar Favorit',
+        added ? 'success' : 'info'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal memperbarui favorit.',
+        'error'
+      );
+    }
   };
 
+  // Booking Operations
+  const openBookingModal = useCallback(
+    (placeId?: string) => {
+      if (!dbReady) {
+        showToast('Database Neon PostgreSQL belum terhubung.', 'error');
+        return;
+      }
+      if (!currentUser) {
+        if (placeId) setPendingBookingPlaceId(placeId);
+        openAuthModal('login');
+        showToast('Silakan masuk terlebih dahulu untuk memesan tempat.', 'warning');
+        return;
+      }
+
+      const target = placeId
+        ? places.find((p) => p.id === placeId) || null
+        : places.find((p) => p.bookingConfig?.isBookingAvailable) || places[0] || null;
+      if (!target) {
+        showToast('Data tempat belum tersedia untuk dipesan.', 'warning');
+        return;
+      }
+      setBookingTargetPlace(target);
+      setIsBookingModalOpen(true);
+    },
+    [dbReady, currentUser, places, openAuthModal, showToast]
+  );
+
+  const closeBookingModal = useCallback(() => {
+    setIsBookingModalOpen(false);
+    setBookingTargetPlace(null);
+  }, []);
+
+  const createBooking = async (
+    bookingData: Omit<
+      BookingRecord,
+      'id' | 'bookingCode' | 'createdAt' | 'updatedAt' | 'status' | 'statusHistory'
+    >
+  ): Promise<BookingRecord> => {
+    if (!dbReady) {
+      throw new ApiError(
+        'Database Neon PostgreSQL belum terhubung.',
+        503,
+        'DB_NOT_CONFIGURED'
+      );
+    }
+    if (!currentUser) {
+      throw new ApiError(
+        'Silakan masuk terlebih dahulu sebelum membuat booking.',
+        401,
+        'AUTH_REQUIRED'
+      );
+    }
+
+    const { booking } = await javeraApi.createBooking(bookingData);
+    setBookings((prev) => [booking, ...prev.filter((b) => b.id !== booking.id)]);
+    try {
+      const notifRes = await javeraApi.getNotifications();
+      setNotifications(notifRes.notifications);
+    } catch {
+      // Ignore secondary refresh error
+    }
+    showToast(
+      `Booking ${booking.bookingCode} tersimpan di Neon PostgreSQL!`,
+      'success'
+    );
+    return booking;
+  };
+
+  const cancelBooking = async (bookingId: string, reason?: string) => {
+    if (!dbReady || !currentUser) {
+      showToast('Anda harus masuk dan terhubung ke database untuk membatalkan booking.', 'error');
+      return;
+    }
+
+    try {
+      const { booking } = await javeraApi.cancelBooking(bookingId, reason);
+      setBookings((prev) => prev.map((b) => (b.id === bookingId ? booking : b)));
+      const notifRes = await javeraApi.getNotifications().catch(() => null);
+      if (notifRes) setNotifications(notifRes.notifications);
+      showToast('Booking berhasil dibatalkan di database.', 'info');
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal membatalkan booking.',
+        'error'
+      );
+    }
+  };
+
+  const updateBookingStatus = async (
+    bookingId: string,
+    status: BookingStatus,
+    note?: string,
+    adminNotes?: string,
+    rejectionReason?: string
+  ) => {
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Akses ditolak. Khusus administrator terautentikasi.', 'error');
+      return;
+    }
+
+    try {
+      const { booking } = await javeraApi.updateBookingStatus(
+        bookingId,
+        status,
+        note,
+        adminNotes,
+        rejectionReason
+      );
+      setBookings((prev) => prev.map((b) => (b.id === bookingId ? booking : b)));
+      const [notifRes, statsRes] = await Promise.allSettled([
+        javeraApi.getNotifications(),
+        javeraApi.getAdminStats(),
+      ]);
+      if (notifRes.status === 'fulfilled') setNotifications(notifRes.value.notifications);
+      if (statsRes.status === 'fulfilled') setAdminStats(statsRes.value.stats);
+      showToast(`Status booking ${booking.bookingCode} diperbarui di Neon DB.`, 'success');
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal memperbarui status booking.',
+        'error'
+      );
+    }
+  };
+
+  // Notifications Actions
   const markNotificationAsRead = async (id: string) => {
+    if (!dbReady || !currentUser) return;
     setNotifications((prev) =>
       prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
     );
-    if (dbReady && currentUser) {
-      try {
-        await javeraApi.markNotificationRead(id);
-      } catch {
-        // ignore network hiccup on read receipt
-      }
+    try {
+      await javeraApi.markNotificationRead(id);
+    } catch {
+      // Keep UI synced with server on next fetch
     }
   };
 
   const markAllNotificationsAsRead = async () => {
+    if (!dbReady || !currentUser) return;
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    if (dbReady && currentUser) {
-      try {
-        await javeraApi.markAllNotificationsRead();
-      } catch {
-        // ignore
-      }
+    try {
+      await javeraApi.markAllNotificationsRead();
+      showToast('Semua notifikasi telah ditandai sudah dibaca.', 'info');
+    } catch {
+      showToast('Gagal menyimpan status baca notifikasi.', 'error');
     }
-    showToast('Semua notifikasi ditandai telah dibaca', 'info');
   };
 
-  const openPlaceDetail = (placeId: string) => {
-    setSelectedPlaceId(placeId);
-    if (currentUser) {
-      const updatedHistory = [
-        placeId,
-        ...currentUser.history.filter((id) => id !== placeId),
-      ].slice(0, 15);
-      const updatedUser = { ...currentUser, history: updatedHistory };
-      setCurrentUser(updatedUser);
-      setUsers((prev) =>
-        prev.map((u) => (u.id === currentUser.id ? updatedUser : u))
-      );
-
-      if (dbReady) {
-        javeraApi.recordHistory(placeId).catch(() => undefined);
-      }
+  const sendAdminNotification = async (payload: {
+    title: string;
+    message: string;
+    targetRole: 'all' | 'user' | 'admin';
+    type?: 'recommendation' | 'system' | 'place' | 'booking';
+    linkPlaceId?: string;
+  }): Promise<boolean> => {
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Khusus administrator terautentikasi.', 'error');
+      return false;
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-    setCurrentPageState('detail');
+    try {
+      const { notification } = await javeraApi.createAdminNotification(payload);
+      setNotifications((prev) => [notification, ...prev]);
+      showToast('Notifikasi berhasil dikirim & disimpan ke Neon DB!', 'success');
+      return true;
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal mengirim notifikasi.',
+        'error'
+      );
+      return false;
+    }
+  };
+
+  const deleteNotification = async (id: string) => {
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Khusus administrator terautentikasi.', 'error');
+      return;
+    }
+    try {
+      await javeraApi.deleteNotification(id);
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      showToast('Notifikasi dihapus dari database.', 'info');
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal menghapus notifikasi.',
+        'error'
+      );
+    }
   };
 
   const openNotificationTarget = (notif: AdminNotification) => {
     markNotificationAsRead(notif.id);
     setIsNotificationOpen(false);
 
-    const isAdminSession = currentUser?.role === 'admin' || currentPage === 'admin';
-
-    if (isAdminSession) {
-      if (
-        notif.linkBookingId ||
-        notif.type === 'booking' ||
-        notif.linkTab === 'bookings'
-      ) {
+    if (notif.linkBookingId || notif.type === 'booking') {
+      if (currentUser?.role === 'admin') {
         setAdminActiveTab('bookings');
         if (notif.linkBookingId) {
           setSelectedAdminBookingId(notif.linkBookingId);
         }
-        setCurrentPage('admin');
-        return;
+        setCurrentPageState('admin');
+      } else {
+        if (notif.linkBookingId) {
+          setSelectedBookingId(notif.linkBookingId);
+        }
+        setCurrentPageState('my-bookings');
       }
-
-      if (notif.linkTab === 'reviews' || notif.type === 'review') {
-        setAdminActiveTab('reviews');
-        setCurrentPage('admin');
-        return;
-      }
-
-      if (
-        notif.linkTab === 'places' ||
-        (notif.type === 'place' && !notif.linkPlaceId)
-      ) {
-        setAdminActiveTab('places');
-        setAdminPlaceStatusIntent('draft');
-        setCurrentPage('admin');
-        return;
-      }
-
-      if (notif.linkPlaceId) {
-        openPlaceDetail(notif.linkPlaceId);
-        return;
-      }
-
-      if (notif.linkTab) {
-        setAdminActiveTab(notif.linkTab);
-        setCurrentPage('admin');
-        return;
-      }
-
-      setAdminActiveTab('notifications');
-      setCurrentPage('admin');
-      showToast(`${notif.title}: ${notif.message}`, 'info');
-      return;
-    }
-
-    if (notif.linkBookingId || notif.type === 'booking') {
-      if (notif.linkBookingId) {
-        setSelectedBookingId(notif.linkBookingId);
-      }
-      setCurrentPage('my-bookings');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -513,81 +755,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
 
-    setCurrentPage('explore');
-  };
-
-  const resetFilters = () => setFilterState(defaultFilterState);
-
-  const setCategoryFilter = (categoryId: string) => {
-    setFilterState((prev) => ({ ...prev, category: categoryId }));
-    setCurrentPage('explore');
-  };
-
-  const setRegionFilter = (region: string) => {
-    setFilterState((prev) => ({ ...prev, region }));
-    setCurrentPage('explore');
-  };
-
-  // Favorites
-  const toggleFavorite = async (placeId: string) => {
-    if (!currentUser) {
-      openAuthModal('login');
-      showToast(
-        'Silakan masuk terlebih dahulu untuk menyimpan tempat favorit',
-        'warning'
-      );
-      return;
-    }
-
-    const place = places.find((p) => p.id === placeId);
-    const placeName = place ? place.name : 'Tempat';
-
-    if (dbReady) {
-      try {
-        const res = await javeraApi.toggleFavorite(placeId);
-        setCurrentUser(res.user);
-        setUsers((prev) =>
-          prev.map((u) => (u.id === res.user.id ? res.user : u))
-        );
-        showToast(
-          res.added
-            ? `${placeName} disimpan ke favorit!`
-            : `${placeName} dihapus dari daftar favorit`,
-          res.added ? 'success' : 'info'
-        );
-      } catch (err) {
-        const msg =
-          err instanceof ApiError
-            ? err.message
-            : 'Gagal memperbarui daftar favorit.';
-        showToast(msg, 'error');
+    if (currentUser?.role === 'admin') {
+      if (notif.linkTab === 'reviews') {
+        setAdminActiveTab('reviews');
+        setAdminPlaceStatusIntent(null);
+      } else if (notif.linkTab === 'places') {
+        setAdminActiveTab('places');
+        setAdminPlaceStatusIntent(notif.type === 'place' ? 'draft' : null);
+      } else {
+        setAdminActiveTab(notif.linkTab || 'notifications');
       }
-      return;
+      setCurrentPageState('admin');
+    } else {
+      setCurrentPageState('explore');
     }
 
-    const isFav = currentUser.favorites.includes(placeId);
-    const newFavorites = isFav
-      ? currentUser.favorites.filter((id) => id !== placeId)
-      : [...currentUser.favorites, placeId];
-
-    const updatedUser = { ...currentUser, favorites: newFavorites };
-    setCurrentUser(updatedUser);
-    setUsers((prev) =>
-      prev.map((u) => (u.id === currentUser.id ? updatedUser : u))
-    );
-    showToast(
-      isFav
-        ? `${placeName} dihapus dari daftar favorit`
-        : `${placeName} disimpan ke favorit!`,
-      isFav ? 'info' : 'success'
-    );
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const isFavorite = (placeId: string) => {
-    return currentUser?.favorites.includes(placeId) ?? false;
-  };
-
-  // Reviews
   const addReview = async (
     placeId: string,
     rating: number,
@@ -596,65 +781,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ) => {
     if (!currentUser) {
       openAuthModal('login');
-      showToast('Silakan masuk untuk menulis ulasan tempat', 'warning');
+      return;
+    }
+    if (!dbReady) {
+      showToast('Database Neon PostgreSQL belum terhubung.', 'error');
       return;
     }
 
-    if (dbReady) {
-      try {
-        const res = await javeraApi.createReview(
-          placeId,
-          rating,
-          comment,
-          visitType
-        );
-        setReviews((prev) => [res.review, ...prev]);
-        setPlaces((prev) =>
-          prev.map((p) =>
-            p.id === placeId
-              ? { ...p, rating: res.rating, reviewCount: res.reviewCount }
-              : p
-          )
-        );
-        showToast('Terima kasih! Ulasan Anda berhasil disimpan ke database.', 'success');
-      } catch (err) {
-        const msg =
-          err instanceof ApiError ? err.message : 'Gagal mengirim ulasan.';
-        showToast(msg, 'error');
-      }
-      return;
+    try {
+      const res = await javeraApi.createReview(placeId, rating, comment, visitType);
+      setReviews((prev) => [res.review, ...prev]);
+      setPlaces((prev) =>
+        prev.map((p) =>
+          p.id === placeId
+            ? { ...p, rating: res.rating, reviewCount: res.reviewCount }
+            : p
+        )
+      );
+      showToast('Ulasan Anda berhasil disimpan ke Neon PostgreSQL!', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal menyimpan ulasan.',
+        'error'
+      );
     }
-
-    const newReview: Review = {
-      id: `rev-${Date.now()}`,
-      placeId,
-      userId: currentUser.id,
-      userName: currentUser.name,
-      rating,
-      comment,
-      date: new Date().toISOString().split('T')[0],
-      helpfulCount: 0,
-      visitType,
-    };
-
-    const newReviews = [newReview, ...reviews];
-    setReviews(newReviews);
-
-    const placeReviews = newReviews.filter((r) => r.placeId === placeId);
-    const avgRating = Number(
-      (
-        placeReviews.reduce((acc, r) => acc + r.rating, 0) / placeReviews.length
-      ).toFixed(1)
-    );
-
-    setPlaces((prev) =>
-      prev.map((p) =>
-        p.id === placeId
-          ? { ...p, rating: avgRating, reviewCount: placeReviews.length }
-          : p
-      )
-    );
-    showToast('Terima kasih! Ulasan Anda berhasil diterbitkan.', 'success');
   };
 
   const finishAuthNavigation = useCallback(
@@ -679,55 +829,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (user.role === 'admin') {
           window.scrollTo({ top: 0, behavior: 'smooth' });
           setCurrentPageState('admin');
+          return;
         }
+      }
+
+      if (pendingPageAfterAuth === 'booking' || pendingPageAfterAuth === 'my-bookings') {
+        const targetPage = pendingPageAfterAuth;
+        setPendingPageAfterAuth(null);
+        setCurrentPageState(targetPage);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
 
-      if (currentPage === 'admin') {
-        setCurrentPageState('home');
-      }
+      setPendingPageAfterAuth(null);
+      setCurrentPageState('home');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [pendingBookingPlaceId, pendingPageAfterAuth, places, currentPage, showToast]
+    [pendingBookingPlaceId, pendingPageAfterAuth, places, showToast]
   );
 
-  // Auth Operations
+  // Auth Operations (100% Backend + Neon DB)
   const loginUser = async (email: string, password = ''): Promise<boolean> => {
-    if (dbReady) {
-      const { user, token } = await javeraApi.login(email, password);
-      await syncSessionDataFromApi(user, token);
-      finishAuthNavigation(user);
-      showToast(`Selamat datang kembali, ${user.name}!`, 'success');
-      return true;
+    if (!dbReady) {
+      throw new ApiError(
+        dbError || 'Koneksi ke database Neon PostgreSQL belum siap.',
+        503,
+        'DB_UNAVAILABLE'
+      );
     }
-
-    const existing = users.find(
-      (u) => u.email.toLowerCase() === email.toLowerCase()
-    );
-    if (existing) {
-      setCurrentUser(existing);
-      finishAuthNavigation(existing);
-      showToast(`Selamat datang kembali, ${existing.name}!`, 'success');
-      return true;
-    }
-
-    const detectedRole =
-      email.toLowerCase() === 'admin@javera.id' ? 'admin' : 'user';
-    const newUser: User = {
-      id: `usr-${Date.now()}`,
-      name:
-        email.split('@')[0].replace(/[._]/g, ' ') || 'Pengguna JAVERA',
-      email,
-      role: detectedRole,
-      occupation:
-        detectedRole === 'admin' ? 'Administrator Sistem' : 'Pengguna Komunitas',
-      createdAt: new Date().toISOString().split('T')[0],
-      favorites: [],
-      history: [],
-    };
-    setUsers((prev) => [...prev, newUser]);
-    setCurrentUser(newUser);
-    finishAuthNavigation(newUser);
-    showToast(`Akun aktif. Selamat datang, ${newUser.name}!`, 'success');
+    const { user, token } = await javeraApi.login(email, password);
+    await syncSessionDataFromApi(user, token);
+    finishAuthNavigation(user);
+    showToast(`Selamat datang kembali, ${user.name}!`, 'success');
     return true;
   };
 
@@ -737,48 +870,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     password: string,
     occupation?: string
   ): Promise<boolean> => {
-    if (dbReady) {
-      const { user, token } = await javeraApi.register(
-        name,
-        email,
-        password,
-        occupation
+    if (!dbReady) {
+      throw new ApiError(
+        dbError || 'Koneksi ke database Neon PostgreSQL belum siap.',
+        503,
+        'DB_UNAVAILABLE'
       );
-      await syncSessionDataFromApi(user, token);
-      finishAuthNavigation(user);
-      showToast('Pendaftaran akun berhasil & tersimpan di Neon PostgreSQL!', 'success');
-      return true;
     }
-
-    const existing = users.find(
-      (u) => u.email.toLowerCase() === email.toLowerCase()
-    );
-    if (existing) {
-      showToast('Email ini sudah terdaftar. Silakan langsung masuk.', 'warning');
-      return false;
-    }
-
-    const newUser: User = {
-      id: `usr-${Date.now()}`,
-      name,
-      email,
-      role: 'user',
-      occupation: occupation || 'Masyarakat Umum',
-      createdAt: new Date().toISOString().split('T')[0],
-      favorites: [],
-      history: [],
-    };
-    setUsers((prev) => [...prev, newUser]);
-    setCurrentUser(newUser);
-    finishAuthNavigation(newUser);
-    showToast('Pendaftaran akun berhasil!', 'success');
+    const { user, token } = await javeraApi.register(name, email, password, occupation);
+    await syncSessionDataFromApi(user, token);
+    finishAuthNavigation(user);
+    showToast('Pendaftaran akun berhasil & tersimpan di Neon PostgreSQL!', 'success');
     return true;
   };
 
   const setupAdminPassword = async (password: string, setupToken?: string): Promise<boolean> => {
     if (!dbReady) {
       throw new ApiError(
-        'Neon Database (DATABASE_URL) belum dikonfigurasi.',
+        dbError || 'Neon Database (DATABASE_URL) belum terhubung.',
         503,
         'DB_NOT_CONFIGURED'
       );
@@ -793,24 +902,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
-  const logoutUser = () => {
+  const changeUserPassword = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<string> => {
+    const res = await javeraApi.changePassword(currentPassword, newPassword);
+    showToast(res.message || 'Kata sandi berhasil diubah.', 'success');
+    return res.message;
+  };
+
+  const logoutUser = async () => {
+    await javeraApi.logout().catch(() => undefined);
     setApiAuthToken(null);
     setCurrentUser(null);
-    if (dbReady) {
-      setBookings([]);
-      setNotifications([]);
-    }
+    setBookings([]);
+    setNotifications([]);
+    setUsers([]);
+    setAdminStats(null);
     showToast('Anda telah keluar dari akun.', 'info');
     if (
       currentPage === 'profile' ||
       currentPage === 'admin' ||
-      currentPage === 'my-bookings'
+      currentPage === 'my-bookings' ||
+      currentPage === 'booking'
     ) {
       setCurrentPageState('home');
     }
   };
 
   const switchRole = async (role: 'user' | 'admin') => {
+    if (!dbReady) {
+      showToast(
+        dbError || 'Database Neon PostgreSQL belum terhubung.',
+        'error'
+      );
+      return;
+    }
+
     if (role === 'admin') {
       if (currentUser?.role === 'admin') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -818,566 +946,252 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
-      if (dbReady) {
-        setPendingPageAfterAuth('admin');
-        openAuthModal('login', 'admin@javera.id');
-        showToast(
-          'Masukkan kata sandi admin@javera.id untuk membuka Panel Admin.',
-          'info'
-        );
-        return;
-      }
-
-      const baseAdmin =
-        users.find((u) => u.role === 'admin') || INITIAL_USERS[0];
-      const adminUser: User = {
-        ...baseAdmin,
-        name: 'admin@javera.id',
-        email: 'admin@javera.id',
-      };
-      setCurrentUser(adminUser);
-      setCurrentPageState('admin');
+      setPendingPageAfterAuth('admin');
+      openAuthModal('login', 'admin@javera.id');
       showToast(
-        'Beralih ke mode pratinjau admin@javera.id (hubungkan DATABASE_URL untuk persistensi Neon PostgreSQL).',
+        'Masukkan kata sandi admin@javera.id untuk membuka Panel Admin.',
         'info'
       );
       return;
     }
 
-    // Switch to Citizen ('user')
-    if (dbReady) {
-      try {
-        const { user, token } = await javeraApi.loginDemoUser();
-        await syncSessionDataFromApi(user, token);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        setCurrentPageState('home');
-        showToast(
-          `Beralih ke Mode Pengguna (${user.name}). Anda dapat memesan tempat & cek status booking.`,
-          'info'
-        );
-      } catch (err) {
-        const msg =
-          err instanceof ApiError
-            ? err.message
-            : 'Gagal memuat akun demo pengguna.';
-        showToast(msg, 'error');
-      }
-      return;
+    // Explicit opt-in Citizen Demo Session
+    try {
+      const { user, token } = await javeraApi.loginDemoUser();
+      await syncSessionDataFromApi(user, token);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setCurrentPageState('home');
+      showToast(
+        `Masuk sebagai Pengguna Demo (${user.name}). Anda dapat memesan tempat & cek status booking.`,
+        'info'
+      );
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : 'Gagal memuat akun demo pengguna.';
+      showToast(msg, 'error');
     }
-
-    const regularUser =
-      users.find((u) => u.role === 'user') || INITIAL_USERS[1];
-    setCurrentUser(regularUser);
-    setCurrentPageState('home');
-    showToast(
-      'Beralih ke Mode Pengguna (Josee Simbolon). Anda dapat memesan tempat & cek status booking.',
-      'info'
-    );
   };
 
-  // Admin Place Actions
+  // Admin Place Actions (strictly Neon PostgreSQL)
   const createPlace = async (
     placeData: Omit<Place, 'id' | 'createdAt' | 'slug' | 'rating' | 'reviewCount'>
-  ) => {
-    if (dbReady) {
-      try {
-        const { place } = await javeraApi.createPlace(placeData);
-        setPlaces((prev) => [place, ...prev]);
-        showToast(
-          `Tempat "${place.name}" berhasil disimpan ke Neon PostgreSQL!`,
-          'success'
-        );
-      } catch (err) {
-        showToast(
-          err instanceof ApiError ? err.message : 'Gagal menambahkan tempat.',
-          'error'
-        );
-      }
-      return;
+  ): Promise<boolean> => {
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Akses ditolak atau database belum terhubung.', 'error');
+      return false;
     }
 
-    const newPlace: Place = {
-      ...placeData,
-      id: `plc-${Date.now()}`,
-      slug: placeData.name
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/(^-|-$)+/g, ''),
-      rating: 5.0,
-      reviewCount: 0,
-      publicationStatus: placeData.publicationStatus || 'published',
-      createdAt: new Date().toISOString().split('T')[0],
-      updatedAt: new Date().toISOString().split('T')[0],
-    };
-    setPlaces((prev) => [newPlace, ...prev]);
-    showToast(`Tempat "${newPlace.name}" berhasil ditambahkan!`, 'success');
+    try {
+      const { place } = await javeraApi.createPlace(placeData);
+      setPlaces((prev) => [place, ...prev]);
+      const statsRes = await javeraApi.getAdminStats().catch(() => null);
+      if (statsRes) setAdminStats(statsRes.stats);
+      showToast(
+        `Tempat "${place.name}" berhasil disimpan ke Neon PostgreSQL!`,
+        'success'
+      );
+      return true;
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal menambahkan tempat.',
+        'error'
+      );
+      return false;
+    }
   };
 
-  const updatePlace = async (id: string, updatedData: Partial<Place>) => {
-    if (dbReady) {
-      try {
-        const { place } = await javeraApi.updatePlace(id, updatedData);
-        setPlaces((prev) => prev.map((p) => (p.id === id ? place : p)));
-        showToast('Data tempat berhasil diperbarui di database!', 'success');
-      } catch (err) {
-        showToast(
-          err instanceof ApiError ? err.message : 'Gagal memperbarui data tempat.',
-          'error'
-        );
-      }
-      return;
+  const updatePlace = async (id: string, updatedData: Partial<Place>): Promise<boolean> => {
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Akses ditolak atau database belum terhubung.', 'error');
+      return false;
     }
 
-    setPlaces((prev) =>
-      prev.map((p) => {
-        if (p.id === id) {
-          const merged = {
-            ...p,
-            ...updatedData,
-            updatedAt: new Date().toISOString().split('T')[0],
-          };
-          if (updatedData.name) {
-            merged.slug = updatedData.name
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, '-')
-              .replace(/(^-|-$)+/g, '');
-          }
-          return merged;
-        }
-        return p;
-      })
-    );
-    showToast('Data tempat berhasil diperbarui!', 'success');
+    try {
+      const { place } = await javeraApi.updatePlace(id, updatedData);
+      setPlaces((prev) => prev.map((p) => (p.id === id ? place : p)));
+      const statsRes = await javeraApi.getAdminStats().catch(() => null);
+      if (statsRes) setAdminStats(statsRes.stats);
+      showToast('Data tempat berhasil diperbarui di database!', 'success');
+      return true;
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal memperbarui data tempat.',
+        'error'
+      );
+      return false;
+    }
   };
 
   const deletePlace = async (id: string) => {
-    const place = places.find((p) => p.id === id);
-
-    if (dbReady) {
-      try {
-        await javeraApi.deletePlace(id);
-        setPlaces((prev) => prev.filter((p) => p.id !== id));
-        setReviews((prev) => prev.filter((r) => r.placeId !== id));
-        showToast(
-          `Tempat "${place?.name || id}" berhasil dihapus dari database.`,
-          'info'
-        );
-      } catch (err) {
-        showToast(
-          err instanceof ApiError ? err.message : 'Gagal menghapus tempat.',
-          'error'
-        );
-      }
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Akses ditolak atau database belum terhubung.', 'error');
       return;
     }
 
-    setPlaces((prev) => prev.filter((p) => p.id !== id));
-    setReviews((prev) => prev.filter((r) => r.placeId !== id));
-    showToast(`Tempat "${place?.name || id}" berhasil dihapus.`, 'info');
+    const place = places.find((p) => p.id === id);
+    try {
+      await javeraApi.deletePlace(id);
+      setPlaces((prev) => prev.filter((p) => p.id !== id));
+      setReviews((prev) => prev.filter((r) => r.placeId !== id));
+      const statsRes = await javeraApi.getAdminStats().catch(() => null);
+      if (statsRes) setAdminStats(statsRes.stats);
+      showToast(
+        `Tempat "${place?.name || ''}" berhasil dihapus dari database.`,
+        'info'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal menghapus tempat.',
+        'error'
+      );
+    }
   };
 
   const deleteReview = async (reviewId: string) => {
-    if (dbReady) {
-      try {
-        const res = await javeraApi.deleteReview(reviewId);
-        setReviews((prev) => prev.filter((r) => r.id !== reviewId));
-        setPlaces((prev) =>
-          prev.map((p) =>
-            p.id === res.placeId
-              ? { ...p, rating: res.rating, reviewCount: res.reviewCount }
-              : p
-          )
-        );
-        showToast('Ulasan berhasil dimoderasi & dihapus dari database.', 'info');
-      } catch (err) {
-        showToast(
-          err instanceof ApiError ? err.message : 'Gagal menghapus ulasan.',
-          'error'
-        );
-      }
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Akses ditolak atau database belum terhubung.', 'error');
       return;
     }
 
-    setReviews((prev) => prev.filter((r) => r.id !== reviewId));
-    showToast('Ulasan berhasil dimoderasi / dihapus.', 'info');
-  };
-
-  const createCategory = async (cat: CategoryInfo) => {
-    if (dbReady) {
-      try {
-        const { category } = await javeraApi.createCategory(cat);
-        setCategories((prev) => [...prev, category]);
-        showToast(
-          `Kategori "${category.name}" berhasil disimpan ke database.`,
-          'success'
-        );
-      } catch (err) {
-        showToast(
-          err instanceof ApiError ? err.message : 'Gagal menambahkan kategori.',
-          'error'
-        );
-      }
-      return;
-    }
-
-    setCategories((prev) => [...prev, cat]);
-    showToast(`Kategori "${cat.name}" berhasil ditambahkan.`, 'success');
-  };
-
-  const deleteCategory = async (catId: string) => {
-    if (dbReady) {
-      try {
-        await javeraApi.deleteCategory(catId);
-        setCategories((prev) => prev.filter((c) => c.id !== catId));
-        showToast('Kategori berhasil dihapus dari database.', 'info');
-      } catch (err) {
-        showToast(
-          err instanceof ApiError ? err.message : 'Gagal menghapus kategori.',
-          'error'
-        );
-      }
-      return;
-    }
-
-    setCategories((prev) => prev.filter((c) => c.id !== catId));
-    showToast('Kategori berhasil dihapus.', 'info');
-  };
-
-  // Booking operations
-  const openBookingModal = (placeId?: string) => {
-    const target = placeId
-      ? places.find((p) => p.id === placeId)
-      : selectedPlaceId
-      ? places.find((p) => p.id === selectedPlaceId)
-      : null;
-
-    if (target) {
-      setBookingTargetPlace(target);
-    }
-
-    if (!currentUser) {
-      setPendingBookingPlaceId(target?.id || null);
-      showToast(
-        'Silakan masuk terlebih dahulu untuk melakukan reservasi tempat.',
-        'info'
+    try {
+      const outcome = await javeraApi.deleteReview(reviewId);
+      setReviews((prev) => prev.filter((r) => r.id !== reviewId));
+      setPlaces((prev) =>
+        prev.map((p) =>
+          p.id === outcome.placeId
+            ? { ...p, rating: outcome.rating, reviewCount: outcome.reviewCount }
+            : p
+        )
       );
-      openAuthModal('login');
-      return;
+      showToast('Ulasan telah dihapus dari database.', 'info');
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal menghapus ulasan.',
+        'error'
+      );
+    }
+  };
+
+  const createCategory = async (category: CategoryInfo): Promise<boolean> => {
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Akses ditolak atau database belum terhubung.', 'error');
+      return false;
     }
 
-    setIsBookingModalOpen(true);
-  };
-
-  const closeBookingModal = () => {
-    setIsBookingModalOpen(false);
-    setBookingTargetPlace(null);
-  };
-
-  const createBooking = async (
-    bookingData: Omit<
-      BookingRecord,
-      'id' | 'bookingCode' | 'createdAt' | 'updatedAt' | 'status' | 'statusHistory'
-    >
-  ): Promise<BookingRecord> => {
-    if (dbReady) {
-      const { booking } = await javeraApi.createBooking(bookingData);
-      setBookings((prev) => [booking, ...prev]);
-
-      // Refresh notifications from database
-      javeraApi
-        .getNotifications()
-        .then((res) => setNotifications(res.notifications))
-        .catch(() => undefined);
-
+    try {
+      const { category: created } = await javeraApi.createCategory(category);
+      setCategories((prev) => [...prev, created]);
+      const statsRes = await javeraApi.getAdminStats().catch(() => null);
+      if (statsRes) setAdminStats(statsRes.stats);
       showToast(
-        `Formulir booking ${booking.bookingCode} tersimpan di Neon PostgreSQL! Status awal: "Belum Dibooking".`,
+        `Kategori "${created.name}" berhasil disimpan ke database.`,
         'success'
       );
-      return booking;
+      return true;
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal menambahkan kategori.',
+        'error'
+      );
+      return false;
     }
-
-    const timestamp = new Date().toISOString();
-    const uniqueSuffix = Math.random().toString(36).substring(2, 6).toUpperCase();
-    const datePart = (bookingData.visitDate || '2026-10-15')
-      .replace(/-/g, '')
-      .substring(2);
-    const bookingCode = `JAV-${datePart}-${uniqueSuffix}`;
-
-    const newBooking: BookingRecord = {
-      ...bookingData,
-      id: `bkg-${Date.now()}`,
-      bookingCode,
-      status: 'belum_dibooking',
-      statusHistory: [
-        {
-          status: 'belum_dibooking',
-          timestamp,
-          updatedBy: `${bookingData.userName} (Pemesan)`,
-          note: 'Permintaan formulir booking berhasil dikirim ke Admin Javera (Status: Belum Dibooking).',
-        },
-      ],
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
-
-    setBookings((prev) => [newBooking, ...prev]);
-    const adminNotif: AdminNotification = {
-      id: `notif-bkg-${Date.now()}`,
-      title: 'Permintaan Booking Baru (Belum Dibooking)',
-      message: `${bookingData.userName} (${bookingData.userAge || '-'} thn, ${bookingData.userGender || '-'}) mengajukan reservasi di ${bookingData.placeName} (${bookingData.visitorCount} pengunjung) pada ${bookingData.visitDate}. Alasan: ${bookingData.bookingReason || bookingData.notes || 'Kunjungan umum'}.`,
-      time: 'Baru saja',
-      type: 'booking',
-      isRead: false,
-      targetRole: 'admin',
-      linkTab: 'bookings',
-      linkBookingId: newBooking.id,
-    };
-    const userSubmittedNotif: AdminNotification = {
-      id: `notif-usr-bkg-${Date.now()}`,
-      title: `Formulir Booking ${bookingCode} Terkirim`,
-      message: `Permohonan kunjungan ke ${bookingData.placeName} (${bookingData.visitDate}) berhasil dikirim dan menunggu konfirmasi Admin Javera.`,
-      time: 'Baru saja',
-      type: 'booking',
-      isRead: false,
-      targetRole: 'user',
-      linkBookingId: newBooking.id,
-    };
-    setNotifications((prev) => [adminNotif, userSubmittedNotif, ...prev]);
-    showToast(
-      `Formulir booking ${bookingCode} terkirim ke Admin! Status awal: "Belum Dibooking". Cek berkala di menu Booking Saya.`,
-      'success'
-    );
-    return newBooking;
   };
 
-  const cancelBooking = async (bookingId: string, reason?: string) => {
-    if (dbReady) {
-      try {
-        const { booking } = await javeraApi.cancelBooking(bookingId, reason);
-        setBookings((prev) =>
-          prev.map((b) => (b.id === bookingId ? booking : b))
-        );
-        showToast('Booking berhasil dibatalkan.', 'info');
-      } catch (err) {
-        showToast(
-          err instanceof ApiError ? err.message : 'Gagal membatalkan booking.',
-          'error'
-        );
-      }
+  const updateCategory = async (
+    id: string,
+    updatedData: Partial<CategoryInfo>
+  ): Promise<boolean> => {
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Akses ditolak atau database belum terhubung.', 'error');
+      return false;
+    }
+
+    try {
+      const { category: updated } = await javeraApi.updateCategory(id, updatedData);
+      setCategories((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      showToast(`Kategori "${updated.name}" berhasil diperbarui.`, 'success');
+      return true;
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal memperbarui kategori.',
+        'error'
+      );
+      return false;
+    }
+  };
+
+  const deleteCategory = async (categoryId: string) => {
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Akses ditolak atau database belum terhubung.', 'error');
       return;
     }
 
-    const timestamp = new Date().toISOString();
-    setBookings((prev) =>
-      prev.map((b) => {
-        if (b.id === bookingId) {
-          const updatedHistory = [
-            ...(b.statusHistory || []),
-            {
-              status: 'dibatalkan' as BookingStatus,
-              timestamp,
-              updatedBy: currentUser
-                ? `${currentUser.name} (${
-                    currentUser.role === 'admin' ? 'Admin' : 'Pemesan'
-                  })`
-                : 'Pemesan',
-              note: reason || 'Booking dibatalkan oleh pengguna.',
-            },
-          ];
-          return {
-            ...b,
-            status: 'dibatalkan',
-            statusHistory: updatedHistory,
-            updatedAt: timestamp,
-          };
-        }
-        return b;
-      })
-    );
-    showToast('Booking berhasil dibatalkan.', 'info');
-  };
-
-  const updateBookingStatus = async (
-    bookingId: string,
-    status: BookingStatus,
-    note?: string,
-    adminNotes?: string,
-    rejectionReason?: string
-  ) => {
-    const statusReadable: Record<string, string> = {
-      belum_dibooking: 'Belum Dibooking (Dalam Antrean Admin)',
-      sedang_diproses: 'Sedang Diproses oleh Admin',
-      sudah_dibooking: 'Sudah Dibooking (Disetujui Admin)',
-      menunggu_konfirmasi: 'Belum Dibooking',
-      dikonfirmasi: 'Sudah Dibooking',
-      ditolak: 'Ditolak',
-      dibatalkan: 'Dibatalkan',
-      selesai: 'Selesai',
-    };
-
-    if (dbReady) {
-      try {
-        const { booking } = await javeraApi.updateBookingStatus(
-          bookingId,
-          status,
-          note,
-          adminNotes,
-          rejectionReason
-        );
-        setBookings((prev) =>
-          prev.map((b) => (b.id === bookingId ? booking : b))
-        );
-        showToast(
-          `Status booking ${booking.bookingCode} diperbarui ke "${
-            statusReadable[status] || status
-          }"!`,
-          'success'
-        );
-      } catch (err) {
-        showToast(
-          err instanceof ApiError
-            ? err.message
-            : 'Gagal memperbarui status booking.',
-          'error'
-        );
-      }
-      return;
+    try {
+      await javeraApi.deleteCategory(categoryId);
+      setCategories((prev) => prev.filter((c) => c.id !== categoryId));
+      const statsRes = await javeraApi.getAdminStats().catch(() => null);
+      if (statsRes) setAdminStats(statsRes.stats);
+      showToast('Kategori berhasil dihapus dari database.', 'info');
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal menghapus kategori.',
+        'error'
+      );
     }
-
-    const timestamp = new Date().toISOString();
-    let updatedBookingName = '';
-    let updatedBookingCode = '';
-
-    setBookings((prev) =>
-      prev.map((b) => {
-        if (b.id === bookingId) {
-          updatedBookingName = b.placeName;
-          updatedBookingCode = b.bookingCode;
-
-          const defaultNote =
-            status === 'sudah_dibooking' || status === 'dikonfirmasi'
-              ? 'Permintaan booking telah disetujui resmi oleh Admin (Sudah Dibooking). E-Tiket aktif.'
-              : status === 'sedang_diproses'
-              ? 'Admin sedang memverifikasi ketersediaan jadwal, kuota tempat, dan data pemesan.'
-              : status === 'belum_dibooking' || status === 'menunggu_konfirmasi'
-              ? 'Status booking berada dalam antrean formulir masuk (Belum Dibooking).'
-              : status === 'ditolak'
-              ? rejectionReason ||
-                'Permintaan booking tidak dapat diterima oleh pengelola.'
-              : `Status pemesanan diperbarui menjadi ${status}.`;
-
-          const updatedHistory = [
-            ...(b.statusHistory || []),
-            {
-              status,
-              timestamp,
-              updatedBy: currentUser?.name
-                ? `${currentUser.name} (Admin Javera)`
-                : 'Admin Pengelola',
-              note: note || defaultNote,
-            },
-          ];
-
-          return {
-            ...b,
-            status,
-            adminNotes: adminNotes !== undefined ? adminNotes : b.adminNotes,
-            rejectionReason:
-              rejectionReason !== undefined
-                ? rejectionReason
-                : b.rejectionReason,
-            statusHistory: updatedHistory,
-            updatedAt: timestamp,
-          };
-        }
-        return b;
-      })
-    );
-
-    const statusTitles: Record<string, string> = {
-      belum_dibooking: 'Formulir Masuk (Belum Dibooking)',
-      sedang_diproses: 'Booking Sedang Diproses Admin',
-      sudah_dibooking: 'Booking Disetujui (Sudah Dibooking)!',
-      menunggu_konfirmasi: 'Formulir Masuk (Belum Dibooking)',
-      dikonfirmasi: 'Booking Disetujui (Sudah Dibooking)!',
-      ditolak: 'Permintaan Booking Ditolak',
-      dibatalkan: 'Booking Dibatalkan',
-      selesai: 'Kunjungan Telah Selesai',
-    };
-
-    const userNotif: AdminNotification = {
-      id: `notif-user-bkg-${Date.now()}`,
-      title: statusTitles[status] || 'Update Status Booking',
-      message: `Booking ${updatedBookingCode} di ${updatedBookingName} kini berstatus: ${
-        statusReadable[status] || status
-      }.${rejectionReason ? ` Alasan: ${rejectionReason}` : ''}`,
-      time: 'Baru saja',
-      type: 'booking',
-      isRead: false,
-      targetRole: 'user',
-      linkBookingId: bookingId,
-    };
-
-    setNotifications((prev) => [userNotif, ...prev]);
-    showToast(
-      `Status booking ${updatedBookingCode} diperbarui ke "${
-        statusReadable[status] || status
-      }"!`,
-      'success'
-    );
   };
 
   const resetAllDataToDefault = async () => {
-    if (dbReady) {
-      try {
-        await javeraApi.resetSampleDatabase();
-        const [placesRes, catRes, revRes, bookingsRes, notifRes] =
-          await Promise.all([
-            javeraApi.getPlaces(),
-            javeraApi.getCategories(),
-            javeraApi.getReviews(),
-            currentUser?.role === 'admin'
-              ? javeraApi.getAdminBookings()
-              : javeraApi.getMyBookings(),
-            javeraApi.getNotifications(),
-          ]);
-        setPlaces(placesRes.places);
-        setCategories(catRes.categories);
-        setReviews(revRes.reviews);
-        setBookings(bookingsRes.bookings);
-        setNotifications(notifRes.notifications);
-        showToast(
-          'Semua data database berhasil direset ke sampel default!',
-          'info'
-        );
-      } catch (err) {
-        showToast(
-          err instanceof ApiError ? err.message : 'Gagal mereset database.',
-          'error'
-        );
-      }
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Akses ditolak atau database belum terhubung.', 'error');
       return;
     }
 
-    setPlaces(INITIAL_PLACES);
-    setCategories(DEFAULT_CATEGORIES);
-    setReviews(INITIAL_REVIEWS);
-    setUsers(INITIAL_USERS);
-    setBookings(INITIAL_BOOKINGS);
-    setNotifications(INITIAL_FALLBACK_NOTIFICATIONS);
-    setCurrentUser(INITIAL_USERS[1]);
-    showToast('Semua data berhasil direset ke sampel default!', 'info');
+    try {
+      await javeraApi.resetSampleDatabase();
+      const [placesRes, catRes, revRes, bookingsRes, notifRes, usersRes, statsRes] =
+        await Promise.allSettled([
+          javeraApi.getPlaces(),
+          javeraApi.getCategories(),
+          javeraApi.getReviews(),
+          javeraApi.getAdminBookings(),
+          javeraApi.getNotifications(),
+          javeraApi.getUsers(),
+          javeraApi.getAdminStats(),
+        ]);
+
+      if (placesRes.status === 'fulfilled') setPlaces(placesRes.value.places);
+      if (catRes.status === 'fulfilled') setCategories(catRes.value.categories);
+      if (revRes.status === 'fulfilled') setReviews(revRes.value.reviews);
+      if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.bookings);
+      if (notifRes.status === 'fulfilled') setNotifications(notifRes.value.notifications);
+      if (usersRes.status === 'fulfilled') setUsers(usersRes.value.users);
+      if (statsRes.status === 'fulfilled') setAdminStats(statsRes.value.stats);
+      showToast(
+        'Semua data database berhasil direset ke sampel default!',
+        'info'
+      );
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal mereset database.',
+        'error'
+      );
+    }
   };
 
   return (
     <AppContext.Provider
       value={{
         dbReady,
+        isLoading,
+        dbError,
         places,
         categories,
         reviews,
         users,
         currentUser,
+        adminStats,
         currentPage,
         selectedPlaceId,
         setCurrentPage,
@@ -1393,6 +1207,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         loginUser,
         registerUser,
         setupAdminPassword,
+        changeUserPassword,
         logoutUser,
         switchRole,
         createPlace,
@@ -1400,7 +1215,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deletePlace,
         deleteReview,
         createCategory,
+        updateCategory,
         deleteCategory,
+        sendAdminNotification,
+        deleteNotification,
         resetAllDataToDefault,
         bookings,
         createBooking,

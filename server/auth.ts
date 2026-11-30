@@ -11,50 +11,47 @@ export interface SessionPayload {
 
 export interface AuthRequest extends Request {
   authUser?: SessionPayload;
+  authSource?: 'bearer' | 'cookie';
 }
 
+export const SESSION_COOKIE_NAME = 'javera_session';
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 hari
+const TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7;
 const MIN_PROD_SECRET_LENGTH = 16;
 
-let devEphemeralSecret: string | null = null;
+declare global {
+  var _javeraEphemeralAuthSecret: string | undefined;
+}
+
+export const isAuthSecretConfigured = (): boolean => {
+  return (process.env.AUTH_SECRET?.trim() || '').length >= MIN_PROD_SECRET_LENGTH;
+};
 
 export const validateAuthConfig = (): void => {
   const isProd = process.env.NODE_ENV === 'production';
   const configuredSecret = process.env.AUTH_SECRET?.trim() || '';
 
-  if (isProd) {
-    if (!configuredSecret) {
-      throw new Error(
-        'Konfigurasi wajib tidak ditemukan: AUTH_SECRET harus diatur pada environment production.'
-      );
-    }
-    if (configuredSecret.length < MIN_PROD_SECRET_LENGTH) {
-      throw new Error(
-        `Konfigurasi keamanan gagal: AUTH_SECRET pada production minimal ${MIN_PROD_SECRET_LENGTH} karakter.`
-      );
-    }
+  if (isProd && !configuredSecret) {
+    console.warn(
+      '[JAVERA Auth] AUTH_SECRET belum dikonfigurasi pada environment production; menggunakan secret acak in-memory sementara. Atur AUTH_SECRET (>= 16 karakter) agar sesi login bertahan lintas restart/serverless.'
+    );
+  } else if (isProd && configuredSecret.length < MIN_PROD_SECRET_LENGTH) {
+    console.warn(
+      `[JAVERA Auth] AUTH_SECRET kurang dari ${MIN_PROD_SECRET_LENGTH} karakter; sangat disarankan memakai minimal ${MIN_PROD_SECRET_LENGTH} karakter pada production.`
+    );
   }
 };
 
 const getSigningSecret = (): string => {
   const configuredSecret = process.env.AUTH_SECRET?.trim() || '';
   if (configuredSecret) {
-    if (process.env.NODE_ENV === 'production' && configuredSecret.length < MIN_PROD_SECRET_LENGTH) {
-      throw new Error('AUTH_SECRET tidak memenuhi panjang minimum production.');
-    }
     return configuredSecret;
   }
 
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error(
-      'AUTH_SECRET tidak tersedia pada environment production. Fallback acak dinonaktifkan.'
-    );
+  if (!globalThis._javeraEphemeralAuthSecret) {
+    globalThis._javeraEphemeralAuthSecret = crypto.randomBytes(32).toString('hex');
   }
-
-  if (!devEphemeralSecret) {
-    devEphemeralSecret = crypto.randomBytes(32).toString('hex');
-  }
-  return devEphemeralSecret;
+  return globalThis._javeraEphemeralAuthSecret;
 };
 
 export const hashPassword = (password: string): string => {
@@ -139,33 +136,160 @@ export const verifySessionToken = (token: string): SessionPayload | null => {
   }
 };
 
-export const optionalAuth = (req: AuthRequest, _res: Response, next: NextFunction): void => {
+export const parseCookies = (cookieHeader?: string): Record<string, string> => {
+  const result: Record<string, string> = {};
+  if (!cookieHeader) return result;
+  for (const part of cookieHeader.split(';')) {
+    const eqIndex = part.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = part.slice(0, eqIndex).trim();
+    const val = part.slice(eqIndex + 1).trim();
+    if (!key) continue;
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+};
+
+const isHttpsRequest = (req: Request): boolean => {
+  const forwardedProto = req.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  return Boolean(req.secure || forwardedProto === 'https');
+};
+
+export const setSessionCookie = (req: Request, res: Response, token: string): void => {
+  const isHttps = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'Path=/',
+    `Max-Age=${TOKEN_TTL_SECONDS}`,
+  ];
+  if (isHttps) {
+    parts.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+};
+
+export const clearSessionCookie = (req: Request, res: Response): void => {
+  const isHttps = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'HttpOnly',
+    'Path=/',
+    'Max-Age=0',
+  ];
+  if (isHttps) {
+    parts.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+};
+
+const extractTokenFromRequest = (
+  req: Request
+): { token: string; source: 'bearer' | 'cookie' } | null => {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.slice(7).trim();
-    const verified = verifySessionToken(token);
+    if (token) return { token, source: 'bearer' };
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
+  if (cookieToken) {
+    return { token: cookieToken, source: 'cookie' };
+  }
+  return null;
+};
+
+const isMutationMethod = (method: string): boolean =>
+  ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method.toUpperCase());
+
+const verifyCookieCsrf = (req: Request): boolean => {
+  const rawHost = req.get('x-forwarded-host') || req.get('host') || '';
+  const host = rawHost.split(',')[0].trim();
+  const origin = req.get('origin')?.trim().replace(/\/+$/, '');
+  const allowedEnvOrigins = [process.env.FRONTEND_ORIGIN, process.env.CORS_ORIGINS]
+    .filter((v): v is string => Boolean(v && v.trim()))
+    .join(',')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  if (origin) {
+    try {
+      const originHost = new URL(origin).host;
+      if (originHost && host && originHost === host) return true;
+      if (allowedEnvOrigins.includes(origin)) return true;
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  // Non-browser or same-origin callers with explicit X-Requested-With header
+  const xrw = req.get('x-requested-with');
+  if (xrw === 'XMLHttpRequest') return true;
+
+  // Same-origin Referer fallback when Origin header omitted
+  const referer = req.get('referer')?.trim();
+  if (referer && host) {
+    try {
+      return new URL(referer).host === host;
+    } catch {
+      return false;
+    }
+  }
+
+  // Allow direct API clients only if not cross-site; otherwise block browser CSRF without Origin/XRW
+  const secFetchSite = req.get('sec-fetch-site')?.toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
+
+  return true;
+};
+
+export const optionalAuth = (req: AuthRequest, _res: Response, next: NextFunction): void => {
+  const extracted = extractTokenFromRequest(req);
+  if (extracted) {
+    const verified = verifySessionToken(extracted.token);
     if (verified) {
       req.authUser = verified;
+      req.authSource = extracted.source;
     }
   }
   next();
 };
 
 export const requireAuth = (req: AuthRequest, res: Response, next: NextFunction): void => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  const extracted = extractTokenFromRequest(req);
+  if (!extracted) {
     res.status(401).json({ error: 'Autentikasi diperlukan. Silakan masuk terlebih dahulu.' });
     return;
   }
 
-  const token = authHeader.slice(7).trim();
-  const verified = verifySessionToken(token);
+  if (extracted.source === 'cookie' && isMutationMethod(req.method) && !verifyCookieCsrf(req)) {
+    res.status(403).json({
+      error: 'Permintaan ditolak oleh pemeriksaan keamanan origin sesi.',
+      code: 'CSRF_ORIGIN_MISMATCH',
+    });
+    return;
+  }
+
+  const verified = verifySessionToken(extracted.token);
   if (!verified) {
     res.status(401).json({ error: 'Sesi login tidak valid atau telah kedaluwarsa.' });
     return;
   }
 
   req.authUser = verified;
+  req.authSource = extracted.source;
   next();
 };
 

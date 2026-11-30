@@ -28,7 +28,7 @@ import {
   Smartphone,
   Search
 } from 'lucide-react';
-import { JAKARTA_REGIONS } from '../data/mockData';
+import { JAKARTA_REGIONS } from '../constants/jakarta';
 
 const REGION_CENTER_COORDS: Record<JakartaRegion, [number, number]> = {
   'Jakarta Pusat': [-6.1805, 106.8284],
@@ -116,20 +116,22 @@ export const BookingModal: React.FC = () => {
   const [successBooking, setSuccessBooking] = useState<BookingRecord | null>(null);
 
   const todayStr = useMemo(() => {
-    const today = new Date();
-    const yyyy = today.getFullYear();
-    const mm = String(today.getMonth() + 1).padStart(2, '0');
-    const dd = String(today.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
   }, []);
 
   const tomorrowStr = useMemo(() => {
-    const tmrw = new Date();
-    tmrw.setDate(tmrw.getDate() + 1);
-    const yyyy = tmrw.getFullYear();
-    const mm = String(tmrw.getMonth() + 1).padStart(2, '0');
-    const dd = String(tmrw.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
+    const tmrw = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(tmrw);
   }, []);
 
   const activePlace: Place = useMemo(() => {

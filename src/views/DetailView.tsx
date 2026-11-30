@@ -44,13 +44,41 @@ export const DetailView: React.FC = () => {
   } = useApp();
 
   const place = places.find((p) => p.id === selectedPlaceId) || places[0];
-  const favorited = isFavorite(place.id);
 
   // Review form states
   const [newRating, setNewRating] = useState<number>(5);
   const [newComment, setNewComment] = useState<string>('');
   const [newVisitType, setNewVisitType] = useState<Review['visitType']>('Rekreasi');
-  const [activePhoto, setActivePhoto] = useState<string>(place.imageUrl);
+  const [activePhoto, setActivePhoto] = useState<string>(place?.imageUrl || '');
+
+  React.useEffect(() => {
+    if (place?.imageUrl) {
+      setActivePhoto(place.imageUrl);
+    }
+  }, [place?.id, place?.imageUrl]);
+
+  if (!place) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-4">
+        <div className="w-14 h-14 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+          <Compass className="w-7 h-7" />
+        </div>
+        <h2 className="text-lg font-bold text-slate-900">Data Tempat Belum Tersedia</h2>
+        <p className="text-xs text-slate-500">
+          Daftar tempat sedang dimuat dari Neon PostgreSQL atau belum tersedia.
+        </p>
+        <button
+          type="button"
+          onClick={() => setCurrentPage('home')}
+          className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer"
+        >
+          Kembali ke Beranda
+        </button>
+      </div>
+    );
+  }
+
+  const favorited = isFavorite(place.id);
 
   // Relevant reviews
   const placeReviews = reviews.filter((r) => r.placeId === place.id);

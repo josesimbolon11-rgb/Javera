@@ -1,21 +1,30 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  extractDbErrorInfo,
   isDatabaseConfigured as defaultIsDatabaseConfigured,
   query as defaultQuery,
   withTransaction as defaultWithTransaction,
 } from '../db.ts';
 import { ensureDatabaseReady as defaultEnsureDatabaseReady } from '../migrate.ts';
 import {
+  clearSessionCookie,
   createSessionToken,
   hashPassword,
   requireAuth,
+  setSessionCookie,
   verifyEnvPasscode,
   verifyPassword,
 } from '../auth.ts';
 import type { AuthRequest } from '../auth.ts';
 import { adminSetupRateLimiter, loginRateLimiter, registerRateLimiter } from '../rateLimit.ts';
-import { adminSetupSchema, loginSchema, registerSchema } from '../validation.ts';
+import {
+  adminSetupSchema,
+  changePasswordSchema,
+  forgotPasswordSchema,
+  loginSchema,
+  registerSchema,
+} from '../validation.ts';
 import { mapUserRow } from '../mappers.ts';
 import type { DbUserRow } from '../mappers.ts';
 
@@ -36,25 +45,28 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
   };
 
   router.get('/admin-status', async (_req, res) => {
+    const envConfigured = Boolean(
+      process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim()
+    );
+    const setupTokenConfigured = Boolean(
+      process.env.ADMIN_SETUP_TOKEN && process.env.ADMIN_SETUP_TOKEN.trim()
+    );
+    const databaseConfigured = deps.isDatabaseConfigured();
+
+    if (!databaseConfigured) {
+      res.json({
+        envConfigured,
+        setupTokenConfigured,
+        adminClaimed: false,
+        setupLocked: !envConfigured && !setupTokenConfigured,
+        databaseConfigured: false,
+        databaseConnected: false,
+      });
+      return;
+    }
+
     try {
-      const envConfigured = Boolean(
-        process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim()
-      );
-      const setupTokenConfigured = Boolean(
-        process.env.ADMIN_SETUP_TOKEN && process.env.ADMIN_SETUP_TOKEN.trim()
-      );
-
-      if (!(await requireDb())) {
-        res.json({
-          envConfigured,
-          setupTokenConfigured,
-          adminClaimed: false,
-          setupLocked: !envConfigured && !setupTokenConfigured,
-          databaseConfigured: false,
-        });
-        return;
-      }
-
+      await deps.ensureDatabaseReady();
       const result = await deps.query<{ value: string }>(
         'SELECT value FROM system_settings WHERE key = $1',
         ['admin_password_hash']
@@ -67,19 +79,29 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
         adminClaimed,
         setupLocked: !envConfigured && !setupTokenConfigured && !adminClaimed,
         databaseConfigured: true,
+        databaseConnected: true,
       });
     } catch (error) {
-      console.error('[Auth Admin Status]', error instanceof Error ? error.message : error);
-      res.status(500).json({ error: 'Gagal memeriksa status admin.' });
+      const info = extractDbErrorInfo(error);
+      console.error('[Auth Admin Status]', info.pgCode || '', info.safeReason);
+      res.json({
+        envConfigured,
+        setupTokenConfigured,
+        adminClaimed: false,
+        setupLocked: !envConfigured && !setupTokenConfigured,
+        databaseConfigured: true,
+        databaseConnected: false,
+        pgCode: info.pgCode,
+      });
     }
   });
 
   router.post('/admin-setup', adminSetupRateLimiter, async (req, res) => {
     try {
-      if (!(await requireDb())) {
-        res.status(503).json({
-          error: 'Neon Database (DATABASE_URL) belum dikonfigurasi.',
-          code: 'DB_NOT_CONFIGURED',
+      const parsed = adminSetupSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message || 'Input setup admin tidak valid.',
         });
         return;
       }
@@ -102,20 +124,20 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
         return;
       }
 
-      const parsed = adminSetupSchema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({
-          error: parsed.error.issues[0]?.message || 'Input setup admin tidak valid.',
-        });
-        return;
-      }
-
       const candidateSetupToken =
         req.get('x-admin-setup-token')?.trim() || parsed.data.setupToken?.trim() || '';
       if (!candidateSetupToken || !verifyEnvPasscode(candidateSetupToken, expectedSetupToken)) {
         res.status(403).json({
           error: 'Token setup admin tidak valid atau tidak disertakan.',
           code: 'INVALID_SETUP_TOKEN',
+        });
+        return;
+      }
+
+      if (!(await requireDb())) {
+        res.status(503).json({
+          error: 'Neon Database (DATABASE_URL) belum dikonfigurasi.',
+          code: 'DB_NOT_CONFIGURED',
         });
         return;
       }
@@ -131,7 +153,6 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
           ['admin_password_hash', pwHash]
         );
 
-        // If 0 rows returned, another request already claimed admin_password_hash.
         if (insertedSetting.rows.length === 0) {
           return null;
         }
@@ -163,6 +184,7 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
 
       const user = mapUserRow(claimedAdminRow);
       const token = createSessionToken(user);
+      setSessionCookie(req, res, token);
       res.status(201).json({ user, token });
     } catch (error) {
       console.error('[Auth Admin Setup]', error instanceof Error ? error.message : error);
@@ -172,18 +194,18 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
 
   router.post('/login', loginRateLimiter, async (req, res) => {
     try {
-      if (!(await requireDb())) {
-        res.status(503).json({
-          error: 'Neon Database (DATABASE_URL) belum dikonfigurasi.',
-          code: 'DB_NOT_CONFIGURED',
-        });
-        return;
-      }
-
       const parsed = loginSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({
           error: parsed.error.issues[0]?.message || 'Input login tidak valid.',
+        });
+        return;
+      }
+
+      if (!(await requireDb())) {
+        res.status(503).json({
+          error: 'Neon Database (DATABASE_URL) belum dikonfigurasi.',
+          code: 'DB_NOT_CONFIGURED',
         });
         return;
       }
@@ -229,6 +251,7 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
 
         const user = mapUserRow(dbUser);
         const token = createSessionToken(user);
+        setSessionCookie(req, res, token);
         res.json({ user, token });
         return;
       }
@@ -240,23 +263,21 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
 
       const user = mapUserRow(dbUser);
       const token = createSessionToken(user);
+      setSessionCookie(req, res, token);
       res.json({ user, token });
     } catch (error) {
-      console.error('[Auth Login]', error instanceof Error ? error.message : error);
+      const info = extractDbErrorInfo(error);
+      console.error('[Auth Login]', info.pgCode || '', info.safeReason);
+      if (info.pgCode) {
+        res.status(503).json({ error: 'Koneksi ke database Neon sedang bermasalah.', code: 'DB_UNAVAILABLE', pgCode: info.pgCode });
+        return;
+      }
       res.status(500).json({ error: 'Terjadi kesalahan saat masuk ke akun.' });
     }
   });
 
   router.post('/register', registerRateLimiter, async (req, res) => {
     try {
-      if (!(await requireDb())) {
-        res.status(503).json({
-          error: 'Neon Database (DATABASE_URL) belum dikonfigurasi.',
-          code: 'DB_NOT_CONFIGURED',
-        });
-        return;
-      }
-
       const parsed = registerSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({
@@ -269,6 +290,14 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
       if (emailLower === 'admin@javera.id') {
         res.status(403).json({
           error: 'Email admin@javera.id dicadangkan untuk pengelola sistem.',
+        });
+        return;
+      }
+
+      if (!(await requireDb())) {
+        res.status(503).json({
+          error: 'Neon Database (DATABASE_URL) belum dikonfigurasi.',
+          code: 'DB_NOT_CONFIGURED',
         });
         return;
       }
@@ -296,15 +325,21 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
 
       const user = mapUserRow(inserted.rows[0]);
       const token = createSessionToken(user);
+      setSessionCookie(req, res, token);
       res.status(201).json({ user, token });
     } catch (error) {
-      console.error('[Auth Register]', error instanceof Error ? error.message : error);
+      const info = extractDbErrorInfo(error);
+      console.error('[Auth Register]', info.pgCode || '', info.safeReason);
+      if (info.pgCode) {
+        res.status(503).json({ error: 'Koneksi ke database Neon sedang bermasalah.', code: 'DB_UNAVAILABLE', pgCode: info.pgCode });
+        return;
+      }
       res.status(500).json({ error: 'Gagal mendaftarkan akun baru.' });
     }
   });
 
   // Citizen-only quick demo session (strictly role = 'user', never grants admin)
-  router.post('/demo-user', async (_req, res) => {
+  router.post('/demo-user', async (req, res) => {
     try {
       if (!(await requireDb())) {
         res.status(503).json({
@@ -325,11 +360,91 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
 
       const user = mapUserRow(dbUser);
       const token = createSessionToken(user);
+      setSessionCookie(req, res, token);
       res.json({ user, token });
     } catch (error) {
       console.error('[Auth Demo User]', error instanceof Error ? error.message : error);
       res.status(500).json({ error: 'Gagal memuat sesi pengguna demo.' });
     }
+  });
+
+  router.post('/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
+  });
+
+  router.post('/change-password', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      if (!(await requireDb())) {
+        res.status(503).json({
+          error: 'Neon Database (DATABASE_URL) belum dikonfigurasi.',
+          code: 'DB_NOT_CONFIGURED',
+        });
+        return;
+      }
+
+      if (
+        req.authUser!.email.toLowerCase() === 'admin@javera.id' &&
+        process.env.ADMIN_PASSCODE?.trim()
+      ) {
+        res.status(403).json({
+          error: 'Kata sandi admin dikunci melalui ADMIN_PASSCODE pada server Secrets.',
+        });
+        return;
+      }
+
+      const parsed = changePasswordSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: parsed.error.issues[0]?.message || 'Data ubah kata sandi tidak valid.',
+        });
+        return;
+      }
+
+      const userRes = await deps.query<DbUserRow>(
+        'SELECT * FROM users WHERE id = $1 LIMIT 1',
+        [req.authUser!.sub]
+      );
+      const dbUser = userRes.rows[0];
+      if (!dbUser) {
+        res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+        return;
+      }
+
+      if (!verifyPassword(parsed.data.currentPassword, dbUser.password_hash)) {
+        res.status(401).json({ error: 'Kata sandi saat ini tidak sesuai.' });
+        return;
+      }
+
+      const newHash = hashPassword(parsed.data.newPassword);
+      await deps.query('UPDATE users SET password_hash = $1 WHERE id = $2', [
+        newHash,
+        dbUser.id,
+      ]);
+
+      res.json({ ok: true, message: 'Kata sandi berhasil diperbarui di database.' });
+    } catch (error) {
+      console.error('[Auth Change Password]', error instanceof Error ? error.message : error);
+      res.status(500).json({ error: 'Gagal memperbarui kata sandi.' });
+    }
+  });
+
+  router.post('/forgot-password', loginRateLimiter, async (req, res) => {
+    const parsed = forgotPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Format email tidak valid.',
+      });
+      return;
+    }
+
+    // Do not leak account existence or allow unauthenticated password reset without email verification
+    res.json({
+      ok: true,
+      requiresEmailVerification: true,
+      message:
+        'Demi keamanan akun, reset kata sandi otomatis via email memerlukan layanan SMTP terverifikasi di server. Jika Anda sudah masuk, gunakan menu Ubah Kata Sandi di halaman Profil, atau daftar menggunakan email aktif baru.',
+    });
   });
 
   router.get('/me', requireAuth, async (req: AuthRequest, res) => {

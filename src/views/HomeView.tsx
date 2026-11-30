@@ -46,7 +46,7 @@ import {
   TEBET_ECO_PARK_IMAGE,
   PERPUSNAS_IMAGE,
   MBLOC_IMAGE 
-} from '../data/mockData';
+} from '../constants/jakarta';
 import { RandomExploreModal } from '../components/home/RandomExplore';
 import { ExploreHariIni } from '../components/home/ExploreHariIni';
 import { JakartaPicks } from '../components/home/JakartaPicks';
@@ -481,7 +481,9 @@ export const HomeView: React.FC = () => {
               {/* 4 Key City Pulse Metrics (Lush Teal-Blue Tint) */}
               <div className="pt-4 border-t border-teal-500/30 grid grid-cols-2 sm:grid-cols-4 gap-3 text-teal-100">
                 <div className="bg-white/10 hover:bg-white/15 transition-colors rounded-2xl p-3 border border-white/15 backdrop-blur-sm">
-                  <div className="text-xl font-black text-white tabular-nums">180+</div>
+                  <div className="text-xl font-black text-white tabular-nums">
+                    {places.filter((p) => p.publicationStatus !== 'draft').length}
+                  </div>
                   <div className="text-[11px] text-teal-200 mt-0.5 font-medium">Ruang Publik Terdata</div>
                 </div>
                 <div className="bg-white/10 hover:bg-white/15 transition-colors rounded-2xl p-3 border border-white/15 backdrop-blur-sm">
@@ -489,7 +491,11 @@ export const HomeView: React.FC = () => {
                   <div className="text-[11px] text-teal-200 mt-0.5 font-medium">DKI Jakarta Lengkap</div>
                 </div>
                 <div className="bg-white/10 hover:bg-white/15 transition-colors rounded-2xl p-3 border border-white/15 backdrop-blur-sm">
-                  <div className="text-xl font-black text-emerald-300 tabular-nums">4.8 ★</div>
+                  <div className="text-xl font-black text-emerald-300 tabular-nums">
+                    {places.length > 0
+                      ? `${(places.reduce((acc, p) => acc + (p.rating || 0), 0) / places.length).toFixed(1)} ★`
+                      : '0.0 ★'}
+                  </div>
                   <div className="text-[11px] text-teal-200 mt-0.5 font-medium">Rating Warga Nyata</div>
                 </div>
                 <div className="bg-white/10 hover:bg-white/15 transition-colors rounded-2xl p-3 border border-white/15 backdrop-blur-sm">

@@ -28,12 +28,17 @@ export const RoleSwitcherBar: React.FC = () => {
                 <strong className="text-purple-300 font-bold font-mono">admin@javera.id</strong>
                 <span className="text-slate-400 hidden md:inline">· Hak Persetujuan & Kelola Booking</span>
               </span>
-            ) : (
+            ) : currentUser ? (
               <span className="inline-flex items-center gap-1.5 truncate">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                 <span>Aktif:</span>
-                <strong className="text-emerald-300 font-bold">{currentUser?.name || 'Josee Simbolon'}</strong>
+                <strong className="text-emerald-300 font-bold">{currentUser.name}</strong>
                 <span className="text-slate-400 hidden md:inline">· Pemesan / Warga Jakarta</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 truncate">
+                <span className="w-1.5 h-1.5 rounded-full bg-slate-400 shrink-0" />
+                <span>Mode Tamu · Silakan Masuk atau gunakan Akun Demo</span>
               </span>
             )}
           </div>

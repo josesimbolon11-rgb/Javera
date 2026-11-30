@@ -166,6 +166,31 @@ export const categoryCreateSchema = z.object({
   accentColor: z.string().trim().min(1).max(40).default('#2563EB'),
 });
 
+export const categoryUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  icon: z.string().trim().min(1).max(60).optional(),
+  description: z.string().trim().min(3).max(400).optional(),
+  badgeColor: z.string().trim().min(1).max(120).optional(),
+  accentColor: z.string().trim().min(1).max(40).optional(),
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(4, 'Kata sandi saat ini minimal 4 karakter').max(128),
+  newPassword: z.string().min(6, 'Kata sandi baru minimal 6 karakter').max(128),
+});
+
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email('Format email tidak valid').max(160),
+});
+
+export const adminNotificationCreateSchema = z.object({
+  title: z.string().trim().min(3, 'Judul notifikasi minimal 3 karakter').max(160),
+  message: z.string().trim().min(5, 'Pesan notifikasi minimal 5 karakter').max(1000),
+  targetRole: z.enum(['all', 'user', 'admin']).default('user'),
+  type: z.enum(['recommendation', 'system', 'place', 'booking']).default('recommendation'),
+  linkPlaceId: z.string().trim().max(100).optional(),
+});
+
 export const REGION_CENTER_COORDS: Record<JakartaRegion, [number, number]> = {
   'Jakarta Pusat': [-6.1805, 106.8284],
   'Jakarta Selatan': [-6.2615, 106.8106],

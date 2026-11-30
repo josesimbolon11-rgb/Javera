@@ -5,7 +5,13 @@ import { ensureDatabaseReady } from '../migrate.ts';
 import { seedDatabaseIfEmpty } from '../seed.ts';
 import { requireAdmin, requireAuth } from '../auth.ts';
 import type { AuthRequest } from '../auth.ts';
-import { categoryCreateSchema, reviewCreateSchema } from '../validation.ts';
+import { publishRealtimeEvent, registerSseClient } from '../events.ts';
+import {
+  adminNotificationCreateSchema,
+  categoryCreateSchema,
+  categoryUpdateSchema,
+  reviewCreateSchema,
+} from '../validation.ts';
 import {
   mapCategoryRow,
   mapNotificationRow,
@@ -26,6 +32,13 @@ const requireDb = async (): Promise<boolean> => {
   await ensureDatabaseReady();
   return true;
 };
+
+// -------------------- REAL-TIME SSE STREAM --------------------
+router.get('/events/stream', requireAuth, (req: AuthRequest, res) => {
+  const userId = req.authUser!.sub;
+  const role = req.authUser!.role;
+  registerSseClient(userId, role, res);
+});
 
 // -------------------- CATEGORIES --------------------
 router.get('/categories', async (_req, res) => {
@@ -77,10 +90,72 @@ router.post('/categories', requireAdmin, async (req: AuthRequest, res) => {
       [data.id, data.name, data.icon, data.description, data.badgeColor, data.accentColor]
     );
 
-    res.status(201).json({ category: mapCategoryRow(inserted.rows[0]) });
+    const category = mapCategoryRow(inserted.rows[0]);
+    publishRealtimeEvent({
+      type: 'category:changed',
+      scope: 'all',
+      payload: { action: 'create', categoryId: category.id },
+    });
+    res.status(201).json({ category });
   } catch (error) {
     console.error('[Categories POST]', error);
     res.status(500).json({ error: 'Gagal menambahkan kategori.' });
+  }
+});
+
+router.put('/categories/:id', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    if (!(await requireDb())) {
+      res.status(503).json({ error: 'Database belum dikonfigurasi.', code: 'DB_NOT_CONFIGURED' });
+      return;
+    }
+
+    const parsed = categoryUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Data kategori tidak valid.' });
+      return;
+    }
+
+    const existingRes = await query<DbCategoryRow>(
+      'SELECT * FROM categories WHERE id = $1 LIMIT 1',
+      [req.params.id]
+    );
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      res.status(404).json({ error: 'Kategori tidak ditemukan.' });
+      return;
+    }
+
+    const data = parsed.data;
+    const updated = await query<DbCategoryRow>(
+      `UPDATE categories
+       SET name = $1,
+           icon = $2,
+           description = $3,
+           badge_color = $4,
+           accent_color = $5
+       WHERE id = $6
+       RETURNING *`,
+      [
+        data.name ?? existing.name,
+        data.icon ?? existing.icon,
+        data.description ?? existing.description,
+        data.badgeColor ?? existing.badge_color,
+        data.accentColor ?? existing.accent_color,
+        req.params.id,
+      ]
+    );
+
+    const category = mapCategoryRow(updated.rows[0]);
+    publishRealtimeEvent({
+      type: 'category:changed',
+      scope: 'all',
+      payload: { action: 'update', categoryId: category.id },
+    });
+    res.json({ category });
+  } catch (error) {
+    console.error('[Categories PUT]', error);
+    res.status(500).json({ error: 'Gagal memperbarui kategori.' });
   }
 });
 
@@ -100,6 +175,11 @@ router.delete('/categories/:id', requireAdmin, async (req: AuthRequest, res) => 
       return;
     }
 
+    publishRealtimeEvent({
+      type: 'category:changed',
+      scope: 'all',
+      payload: { action: 'delete', categoryId: deleted.rows[0].id },
+    });
     res.json({ deletedId: deleted.rows[0].id });
   } catch (error) {
     const pgCode =
@@ -163,15 +243,21 @@ router.post('/reviews', requireAuth, async (req: AuthRequest, res) => {
 
     const { placeId, rating, comment, visitType } = parsed.data;
 
-    const placeCheck = await query<{ id: string }>('SELECT id FROM places WHERE id = $1 LIMIT 1', [
-      placeId,
-    ]);
+    const placeCheck = await query<{ id: string; name: string }>(
+      'SELECT id, name FROM places WHERE id = $1 LIMIT 1',
+      [placeId]
+    );
     if (placeCheck.rows.length === 0) {
       res.status(404).json({ error: 'Tempat tidak ditemukan.' });
       return;
     }
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
     const reviewId = `rev-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
 
     const result = await withTransaction(async (client) => {
@@ -196,11 +282,35 @@ router.post('/reviews', requireAuth, async (req: AuthRequest, res) => {
         placeId,
       ]);
 
+      await client.query(
+        `INSERT INTO notifications (
+           id, user_id, title, message, time_label, type, is_read, target_role, link_tab, link_place_id
+         )
+         VALUES ($1, NULL, $2, $3, 'Baru saja', 'review', FALSE, 'admin', 'reviews', $4)`,
+        [
+          `notif-rev-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          'Ulasan Baru Masuk',
+          `${req.authUser!.name} memberi rating ${rating}/5 untuk ${placeCheck.rows[0].name}.`,
+          placeId,
+        ]
+      );
+
       return {
         review: mapReviewRow(inserted.rows[0]),
         rating: avgRating,
         reviewCount,
       };
+    });
+
+    publishRealtimeEvent({
+      type: 'review:changed',
+      scope: 'all',
+      payload: { placeId, rating: result.rating, reviewCount: result.reviewCount },
+    });
+    publishRealtimeEvent({
+      type: 'notification:new',
+      scope: 'admin',
+      payload: { placeId },
     });
 
     res.status(201).json(result);
@@ -246,6 +356,11 @@ router.delete('/reviews/:id', requireAdmin, async (req: AuthRequest, res) => {
       return;
     }
 
+    publishRealtimeEvent({
+      type: 'review:changed',
+      scope: 'all',
+      payload: outcome,
+    });
     res.json(outcome);
   } catch (error) {
     console.error('[Reviews DELETE]', error instanceof Error ? error.message : error);
@@ -287,7 +402,7 @@ router.get('/notifications', requireAuth, async (req: AuthRequest, res) => {
            WHERE n.target_role IN ('user', 'all')
              AND (
                (n.type = 'booking' AND n.user_id = $1)
-               OR (n.type = 'recommendation' AND (n.user_id IS NULL OR n.user_id = $1))
+               OR (n.type != 'booking' AND (n.user_id IS NULL OR n.user_id = $1))
              )
            ORDER BY n.created_at DESC`,
           [userId]
@@ -297,6 +412,82 @@ router.get('/notifications', requireAuth, async (req: AuthRequest, res) => {
   } catch (error) {
     console.error('[Notifications GET]', error instanceof Error ? error.message : error);
     res.status(500).json({ error: 'Gagal memuat notifikasi.' });
+  }
+});
+
+router.post('/notifications/admin', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    if (!(await requireDb())) {
+      res.status(503).json({ error: 'Database belum dikonfigurasi.', code: 'DB_NOT_CONFIGURED' });
+      return;
+    }
+
+    const parsed = adminNotificationCreateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Data notifikasi tidak valid.',
+      });
+      return;
+    }
+
+    const data = parsed.data;
+    const notifId = `notif-adm-bcast-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+
+    const inserted = await query<DbNotificationRow>(
+      `INSERT INTO notifications (
+         id, user_id, title, message, time_label, type, is_read, target_role, link_place_id
+       )
+       VALUES ($1, NULL, $2, $3, 'Baru saja', $4, FALSE, $5, $6)
+       RETURNING *`,
+      [
+        notifId,
+        data.title,
+        data.message,
+        data.type,
+        data.targetRole,
+        data.linkPlaceId || null,
+      ]
+    );
+
+    const notification = mapNotificationRow(inserted.rows[0]);
+    publishRealtimeEvent({
+      type: 'notification:new',
+      scope: data.targetRole === 'admin' ? 'admin' : 'all',
+      payload: { notificationId: notification.id },
+    });
+
+    res.status(201).json({ notification });
+  } catch (error) {
+    console.error('[Notifications Admin POST]', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: 'Gagal mengirim notifikasi.' });
+  }
+});
+
+router.delete('/notifications/:id', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    if (!(await requireDb())) {
+      res.status(503).json({ error: 'Database belum dikonfigurasi.', code: 'DB_NOT_CONFIGURED' });
+      return;
+    }
+
+    const deleted = await query<{ id: string }>(
+      'DELETE FROM notifications WHERE id = $1 RETURNING id',
+      [req.params.id]
+    );
+    if (deleted.rows.length === 0) {
+      res.status(404).json({ error: 'Notifikasi tidak ditemukan.' });
+      return;
+    }
+
+    publishRealtimeEvent({
+      type: 'notification:new',
+      scope: 'all',
+      payload: { deletedId: deleted.rows[0].id },
+    });
+    res.json({ deletedId: deleted.rows[0].id });
+  } catch (error) {
+    console.error('[Notifications Admin DELETE]', error instanceof Error ? error.message : error);
+    res.status(500).json({ error: 'Gagal menghapus notifikasi.' });
   }
 });
 
@@ -328,7 +519,7 @@ router.patch('/notifications/read-all', requireAuth, async (req: AuthRequest, re
          WHERE n.target_role IN ('user', 'all')
            AND (
              (n.type = 'booking' AND n.user_id = $1)
-             OR (n.type = 'recommendation' AND (n.user_id IS NULL OR n.user_id = $1))
+             OR (n.type != 'booking' AND (n.user_id IS NULL OR n.user_id = $1))
            )
          ON CONFLICT (notification_id, user_id) DO NOTHING`,
         [userId]
@@ -367,7 +558,7 @@ router.patch('/notifications/:id/read', requireAuth, async (req: AuthRequest, re
         (!existing.user_id || existing.user_id === userId)
       : (existing.target_role === 'user' || existing.target_role === 'all') &&
         ((existing.type === 'booking' && existing.user_id === userId) ||
-          (existing.type === 'recommendation' && (!existing.user_id || existing.user_id === userId)));
+          (existing.type !== 'booking' && (!existing.user_id || existing.user_id === userId)));
 
     if (!hasAccess) {
       res.status(403).json({ error: 'Anda tidak memiliki izin mengakses notifikasi ini.' });
@@ -393,7 +584,89 @@ router.patch('/notifications/:id/read', requireAuth, async (req: AuthRequest, re
   }
 });
 
-// -------------------- ADMIN: USERS & SEED RESET --------------------
+// -------------------- ADMIN: REAL-TIME DB STATS, USERS & SEED RESET --------------------
+router.get('/admin/stats', requireAdmin, async (_req: AuthRequest, res) => {
+  try {
+    if (!(await requireDb())) {
+      res.status(503).json({ error: 'Database belum dikonfigurasi.', code: 'DB_NOT_CONFIGURED' });
+      return;
+    }
+
+    const [usersCountRes, placesStatsRes, bookingsStatsRes, categoriesCountRes, reviewsCountRes, regionsStatsRes] =
+      await Promise.all([
+        query<{ total_users: string; citizen_users: string; admin_users: string }>(
+          `SELECT
+             COUNT(*)::text AS total_users,
+             COUNT(*) FILTER (WHERE role = 'user')::text AS citizen_users,
+             COUNT(*) FILTER (WHERE role = 'admin')::text AS admin_users
+           FROM users`
+        ),
+        query<{ total_places: string; published_places: string; draft_places: string }>(
+          `SELECT
+             COUNT(*)::text AS total_places,
+             COUNT(*) FILTER (WHERE publication_status != 'draft')::text AS published_places,
+             COUNT(*) FILTER (WHERE publication_status = 'draft')::text AS draft_places
+           FROM places`
+        ),
+        query<{
+          total_bookings: string;
+          pending_bookings: string;
+          processing_bookings: string;
+          approved_bookings: string;
+          rejected_bookings: string;
+          cancelled_bookings: string;
+          completed_bookings: string;
+        }>(
+          `SELECT
+             COUNT(*)::text AS total_bookings,
+             COUNT(*) FILTER (WHERE status IN ('belum_dibooking', 'menunggu_konfirmasi'))::text AS pending_bookings,
+             COUNT(*) FILTER (WHERE status = 'sedang_diproses')::text AS processing_bookings,
+             COUNT(*) FILTER (WHERE status IN ('sudah_dibooking', 'dikonfirmasi'))::text AS approved_bookings,
+             COUNT(*) FILTER (WHERE status = 'ditolak')::text AS rejected_bookings,
+             COUNT(*) FILTER (WHERE status = 'dibatalkan')::text AS cancelled_bookings,
+             COUNT(*) FILTER (WHERE status = 'selesai')::text AS completed_bookings
+           FROM bookings`
+        ),
+        query<{ total: string }>('SELECT COUNT(*)::text AS total FROM categories'),
+        query<{ total: string }>('SELECT COUNT(*)::text AS total FROM reviews'),
+        query<{ region: string; total: string }>(
+          'SELECT region, COUNT(*)::text AS total FROM places GROUP BY region ORDER BY region ASC'
+        ),
+      ]);
+
+    const u = usersCountRes.rows[0];
+    const p = placesStatsRes.rows[0];
+    const b = bookingsStatsRes.rows[0];
+
+    res.json({
+      stats: {
+        totalUsers: Number(u?.total_users || 0),
+        citizenUsers: Number(u?.citizen_users || 0),
+        adminUsers: Number(u?.admin_users || 0),
+        totalPlaces: Number(p?.total_places || 0),
+        publishedPlaces: Number(p?.published_places || 0),
+        draftPlaces: Number(p?.draft_places || 0),
+        totalBookings: Number(b?.total_bookings || 0),
+        pendingBookings: Number(b?.pending_bookings || 0),
+        processingBookings: Number(b?.processing_bookings || 0),
+        approvedBookings: Number(b?.approved_bookings || 0),
+        rejectedBookings: Number(b?.rejected_bookings || 0),
+        cancelledBookings: Number(b?.cancelled_bookings || 0),
+        completedBookings: Number(b?.completed_bookings || 0),
+        totalCategories: Number(categoriesCountRes.rows[0]?.total || 0),
+        totalReviews: Number(reviewsCountRes.rows[0]?.total || 0),
+        regionBreakdown: regionsStatsRes.rows.map((r) => ({
+          region: r.region,
+          count: Number(r.total),
+        })),
+      },
+    });
+  } catch (error) {
+    console.error('[Admin Stats GET]', error);
+    res.status(500).json({ error: 'Gagal menghitung statistik admin dari database.' });
+  }
+});
+
 router.get('/users', requireAdmin, async (_req: AuthRequest, res) => {
   try {
     if (!(await requireDb())) {

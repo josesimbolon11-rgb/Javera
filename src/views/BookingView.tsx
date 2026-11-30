@@ -20,7 +20,7 @@ import {
   Users,
   X
 } from 'lucide-react';
-import { HERO_IMAGE, JAKARTA_REGIONS } from '../data/mockData';
+import { HERO_IMAGE, JAKARTA_REGIONS } from '../constants/jakarta';
 
 export const BookingView: React.FC = () => {
   const { 
@@ -36,15 +36,24 @@ export const BookingView: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedRegion, setSelectedRegion] = useState<string>('Semua Wilayah');
   const [selectedDate, setSelectedDate] = useState<string>(() => {
-    const tmrw = new Date();
-    tmrw.setDate(tmrw.getDate() + 1);
-    return tmrw.toISOString().split('T')[0];
+    const tmrw = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(tmrw);
   });
   const [onlyReservable, setOnlyReservable] = useState(true);
 
-  // Today min date
+  // Today min date (Asia/Jakarta)
   const todayStr = useMemo(() => {
-    return new Date().toISOString().split('T')[0];
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
   }, []);
 
   // Filtered places

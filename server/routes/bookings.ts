@@ -4,6 +4,7 @@ import { isDatabaseConfigured, query, withTransaction } from '../db.ts';
 import { ensureDatabaseReady } from '../migrate.ts';
 import { requireAdmin, requireAuth } from '../auth.ts';
 import type { AuthRequest } from '../auth.ts';
+import { publishRealtimeEvent } from '../events.ts';
 import {
   bookingCancelSchema,
   bookingCreateSchema,
@@ -25,7 +26,28 @@ const requireDb = async (): Promise<boolean> => {
   return true;
 };
 
-// GET /api/bookings/me - Authenticated user's own bookings
+const getJakartaTodayStr = (): string => {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+};
+
+const isValidCalendarDate = (dateStr: string): boolean => {
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return false;
+  const [y, m, d] = parts;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+};
+
+// GET /api/bookings/me - Authenticated user's own bookings (strictly isolated by user_id)
 router.get('/me', requireAuth, async (req: AuthRequest, res) => {
   try {
     if (!(await requireDb())) {
@@ -38,9 +60,9 @@ router.get('/me', requireAuth, async (req: AuthRequest, res) => {
 
     const result = await query<DbBookingRow>(
       `SELECT * FROM bookings
-       WHERE user_id = $1 OR LOWER(user_email) = LOWER($2)
+       WHERE user_id = $1
        ORDER BY created_at DESC`,
-      [req.authUser!.sub, req.authUser!.email]
+      [req.authUser!.sub]
     );
 
     res.json({ bookings: result.rows.map(mapBookingRow) });
@@ -70,8 +92,13 @@ router.post('/', requireAuth, async (req: AuthRequest, res) => {
     }
 
     const input = parsed.data;
-    const todayStr = new Date().toISOString().split('T')[0];
-    if (input.visitDate < todayStr) {
+    if (!isValidCalendarDate(input.visitDate)) {
+      res.status(400).json({ error: 'Tanggal kunjungan bukan tanggal kalender yang valid.' });
+      return;
+    }
+
+    const todayWibStr = getJakartaTodayStr();
+    if (input.visitDate < todayWibStr) {
       res.status(400).json({ error: 'Tanggal kunjungan tidak boleh di masa lalu.' });
       return;
     }
@@ -89,6 +116,22 @@ router.post('/', requireAuth, async (req: AuthRequest, res) => {
     if (input.visitorCount > maxCapacity) {
       res.status(400).json({
         error: `Jumlah pengunjung melebihi kapasitas maksimum (${maxCapacity} orang per sesi).`,
+      });
+      return;
+    }
+
+    const configuredSlots = place.booking_config?.availableSlots;
+    if (Array.isArray(configuredSlots) && configuredSlots.length > 0 && !configuredSlots.includes(input.timeSlot)) {
+      res.status(400).json({
+        error: 'Sesi jam kunjungan tidak tersedia untuk tempat yang dipilih.',
+      });
+      return;
+    }
+
+    const configuredServices = place.booking_config?.services;
+    if (Array.isArray(configuredServices) && configuredServices.length > 0 && !configuredServices.includes(input.selectedService)) {
+      res.status(400).json({
+        error: 'Jenis layanan yang dipilih tidak tersedia untuk tempat ini.',
       });
       return;
     }
@@ -216,6 +259,20 @@ router.post('/', requireAuth, async (req: AuthRequest, res) => {
       return mapBookingRow(inserted.rows[0]);
     });
 
+    // Real-time SSE notifications to admin & booking owner
+    publishRealtimeEvent({
+      type: 'booking:created',
+      scope: 'user',
+      targetUserId: req.authUser!.sub,
+      payload: { bookingId: createdBooking.id, bookingCode: createdBooking.bookingCode },
+    });
+    publishRealtimeEvent({
+      type: 'notification:new',
+      scope: 'user',
+      targetUserId: req.authUser!.sub,
+      payload: { bookingId: createdBooking.id },
+    });
+
     res.status(201).json({ booking: createdBooking });
   } catch (error) {
     console.error('[Bookings POST]', error);
@@ -246,9 +303,7 @@ router.patch('/:id/cancel', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    const isOwner =
-      existing.user_id === req.authUser!.sub ||
-      existing.user_email.toLowerCase() === req.authUser!.email.toLowerCase();
+    const isOwner = existing.user_id === req.authUser!.sub;
     const isAdmin = req.authUser!.role === 'admin';
 
     if (!isOwner && !isAdmin) {
@@ -268,17 +323,47 @@ router.patch('/:id/cancel', requireAuth, async (req: AuthRequest, res) => {
       },
     ];
 
-    const updated = await query<DbBookingRow>(
-      `UPDATE bookings
-       SET status = 'dibatalkan',
-           status_history = $1::jsonb,
-           updated_at = NOW()
-       WHERE id = $2
-       RETURNING *`,
-      [JSON.stringify(nextHistory), existing.id]
-    );
+    const updatedBooking = await withTransaction(async (client) => {
+      const updated = await client.query<DbBookingRow>(
+        `UPDATE bookings
+         SET status = 'dibatalkan',
+             status_history = $1::jsonb,
+             updated_at = NOW()
+         WHERE id = $2
+         RETURNING *`,
+        [JSON.stringify(nextHistory), existing.id]
+      );
 
-    res.json({ booking: mapBookingRow(updated.rows[0]) });
+      await client.query(
+        `INSERT INTO notifications (
+           id, user_id, title, message, time_label, type, is_read, target_role, link_tab, link_booking_id
+         )
+         VALUES ($1, NULL, $2, $3, 'Baru saja', 'booking', FALSE, 'admin', 'bookings', $4)`,
+        [
+          `notif-adm-can-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          `Booking ${existing.booking_code} Dibatalkan`,
+          `Reservasi ${existing.booking_code} di ${existing.place_name} oleh ${existing.user_name} dibatalkan.`,
+          existing.id,
+        ]
+      );
+
+      return mapBookingRow(updated.rows[0]);
+    });
+
+    publishRealtimeEvent({
+      type: 'booking:updated',
+      scope: 'user',
+      targetUserId: existing.user_id,
+      payload: { bookingId: updatedBooking.id, status: updatedBooking.status },
+    });
+    publishRealtimeEvent({
+      type: 'notification:new',
+      scope: 'user',
+      targetUserId: existing.user_id,
+      payload: { bookingId: updatedBooking.id },
+    });
+
+    res.json({ booking: updatedBooking });
   } catch (error) {
     console.error('[Bookings PATCH :id/cancel]', error);
     res.status(500).json({ error: 'Gagal membatalkan booking.' });
@@ -347,6 +432,12 @@ router.patch('/admin/:id/status', requireAdmin, async (req: AuthRequest, res) =>
     }
 
     const { status, note, adminNotes, rejectionReason } = parsed.data;
+    if (status === 'ditolak' && !rejectionReason?.trim()) {
+      res.status(400).json({
+        error: 'Alasan penolakan wajib diisi saat menolak booking.',
+      });
+      return;
+    }
 
     const existingRes = await query<DbBookingRow>('SELECT * FROM bookings WHERE id = $1 LIMIT 1', [
       req.params.id,
@@ -441,6 +532,19 @@ router.patch('/admin/:id/status', requireAdmin, async (req: AuthRequest, res) =>
       );
 
       return mapBookingRow(updated.rows[0]);
+    });
+
+    publishRealtimeEvent({
+      type: 'booking:updated',
+      scope: 'user',
+      targetUserId: existing.user_id,
+      payload: { bookingId: updatedBooking.id, status: updatedBooking.status },
+    });
+    publishRealtimeEvent({
+      type: 'notification:new',
+      scope: 'user',
+      targetUserId: existing.user_id,
+      payload: { bookingId: updatedBooking.id },
     });
 
     res.json({ booking: updatedBooking });

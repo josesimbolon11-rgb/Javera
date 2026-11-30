@@ -20,7 +20,8 @@ export class ApiError extends Error {
   }
 }
 
-// Keep auth token strictly in memory (never localStorage or sessionStorage)
+// Keep auth token strictly in memory (never localStorage or sessionStorage);
+// persistent reload auth is backed by HttpOnly session cookie from server.
 let inMemoryToken: string | null = null;
 
 export const setApiAuthToken = (token: string | null): void => {
@@ -30,7 +31,7 @@ export const setApiAuthToken = (token: string | null): void => {
 export const getApiAuthToken = (): string | null => inMemoryToken;
 
 const rawApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
-const API_BASE = rawApiBase
+export const API_BASE = rawApiBase
   ? rawApiBase.endsWith('/api')
     ? rawApiBase
     : `${rawApiBase}/api`
@@ -45,12 +46,16 @@ async function request<T>(
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
+  if (!headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'XMLHttpRequest');
+  }
   if (!config.skipAuth && inMemoryToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
   }
 
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
+    credentials: 'include',
     headers,
   });
 
@@ -67,7 +72,7 @@ async function request<T>(
   if (!response.ok) {
     const fallbackMessage =
       response.status === 403
-        ? 'Akses ditolak (status 403). Pastikan izin akses atau konfigurasi ADMIN_PASSCODE / ADMIN_SETUP_TOKEN di Secrets server sudah aktif.'
+        ? 'Akses ditolak (status 403). Pastikan akun memiliki izin atau konfigurasi ADMIN_PASSCODE di Secrets server sudah aktif.'
         : `Permintaan API gagal (status ${response.status})`;
     const errorMessage =
       typeof data.error === 'string' && data.error.trim() ? data.error : fallbackMessage;
@@ -79,11 +84,20 @@ async function request<T>(
 }
 
 export interface HealthResponse {
+  status?: 'ok' | 'error';
+  server?: string;
+  database?: 'connected' | 'unavailable';
   ok: boolean;
+  backendReachable?: boolean;
   databaseConfigured: boolean;
   databaseConnected: boolean;
+  selectOneOk?: boolean;
   serverTime?: string | null;
   tables?: string[];
+  stage?: string;
+  pgCode?: string;
+  routine?: string;
+  safeReason?: string;
   error?: string;
 }
 
@@ -93,10 +107,104 @@ export interface AdminStatusResponse {
   adminClaimed: boolean;
   setupLocked: boolean;
   databaseConfigured: boolean;
+  databaseConnected?: boolean;
+  pgCode?: string;
+}
+
+export interface AdminStatsResponse {
+  stats: {
+    totalUsers: number;
+    citizenUsers: number;
+    adminUsers: number;
+    totalPlaces: number;
+    publishedPlaces: number;
+    draftPlaces: number;
+    totalBookings: number;
+    pendingBookings: number;
+    processingBookings: number;
+    approvedBookings: number;
+    rejectedBookings: number;
+    cancelledBookings: number;
+    completedBookings: number;
+    totalCategories: number;
+    totalReviews: number;
+    regionBreakdown: Array<{ region: string; count: number }>;
+  };
 }
 
 export const javeraApi = {
-  getHealth: () => request<HealthResponse>('/health', {}, { skipAuth: true }),
+  getHealth: async (): Promise<HealthResponse> => {
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE}/health`, {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+    } catch (networkErr) {
+      return {
+        status: 'error',
+        ok: false,
+        backendReachable: false,
+        databaseConfigured: false,
+        databaseConnected: false,
+        error: `Gagal menghubungi endpoint backend /api/health (${networkErr instanceof Error ? networkErr.message : 'network error'}). Pastikan server Express aktif.`,
+      };
+    }
+
+    const contentType = (response.headers.get('content-type') || '').trim();
+    const rawText = await response.text();
+    let data: Partial<HealthResponse> | null = null;
+    try {
+      const parsed = JSON.parse(rawText);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        ('databaseConfigured' in parsed || 'status' in parsed)
+      ) {
+        data = parsed as Partial<HealthResponse>;
+      }
+    } catch {
+      data = null;
+    }
+
+    if (!data) {
+      const isHtmlBody = /^\s*</.test(rawText);
+      const bodyKind = !rawText.trim()
+        ? 'respons kosong'
+        : isHtmlBody
+        ? 'halaman HTML statis'
+        : 'respons non-JSON';
+      return {
+        status: 'error',
+        ok: false,
+        backendReachable: false,
+        databaseConfigured: false,
+        databaseConnected: false,
+        error: `Endpoint backend /api/health mengembalikan ${bodyKind} (status ${response.status}${contentType ? `, Content-Type: ${contentType}` : ''}), bukan JSON valid. Pastikan server Express aktif dan routing /api/* tidak tertimpa halaman statis.`,
+      };
+    }
+
+    return {
+      status: data.status,
+      server: data.server,
+      database: data.database,
+      ok: Boolean(data.ok),
+      backendReachable: true,
+      databaseConfigured: Boolean(data.databaseConfigured),
+      databaseConnected: Boolean(data.databaseConnected),
+      selectOneOk: data.selectOneOk,
+      serverTime: data.serverTime ?? null,
+      tables: data.tables,
+      stage: data.stage,
+      pgCode: data.pgCode,
+      routine: data.routine,
+      safeReason: data.safeReason,
+      error:
+        data.error ||
+        (!response.ok ? `Health check gagal (status ${response.status}).` : undefined),
+    };
+  },
 
   getAdminStatus: () => request<AdminStatusResponse>('/auth/admin-status', {}, { skipAuth: true }),
 
@@ -127,6 +235,25 @@ export const javeraApi = {
       {
         method: 'POST',
         body: JSON.stringify({ name, email, password, occupation }),
+      },
+      { skipAuth: true }
+    ),
+
+  logout: () =>
+    request<{ ok: boolean }>('/auth/logout', { method: 'POST' }, { skipAuth: true }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean; message: string }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean; requiresEmailVerification?: boolean; message: string }>(
+      '/auth/forgot-password',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email }),
       },
       { skipAuth: true }
     ),
@@ -181,6 +308,12 @@ export const javeraApi = {
     request<{ category: CategoryInfo }>('/categories', {
       method: 'POST',
       body: JSON.stringify(category),
+    }),
+
+  updateCategory: (id: string, updatedData: Partial<CategoryInfo>) =>
+    request<{ category: CategoryInfo }>(`/categories/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(updatedData),
     }),
 
   deleteCategory: (id: string) =>
@@ -252,6 +385,23 @@ export const javeraApi = {
   getNotifications: () =>
     request<{ notifications: AdminNotification[] }>('/notifications'),
 
+  createAdminNotification: (payload: {
+    title: string;
+    message: string;
+    targetRole: 'all' | 'user' | 'admin';
+    type?: 'recommendation' | 'system' | 'place' | 'booking';
+    linkPlaceId?: string;
+  }) =>
+    request<{ notification: AdminNotification }>('/notifications/admin', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteNotification: (id: string) =>
+    request<{ deletedId: string }>(`/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
   markNotificationRead: (id: string) =>
     request<{ notification: AdminNotification }>(
       `/notifications/${encodeURIComponent(id)}/read`,
@@ -260,6 +410,8 @@ export const javeraApi = {
 
   markAllNotificationsRead: () =>
     request<{ ok: boolean }>('/notifications/read-all', { method: 'PATCH' }),
+
+  getAdminStats: () => request<AdminStatsResponse>('/admin/stats'),
 
   getUsers: () => request<{ users: User[] }>('/users'),
 

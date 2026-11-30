@@ -26,7 +26,7 @@ import {
   FACILITY_LIST, 
   HERO_IMAGE, 
   TEBET_ECO_PARK_IMAGE 
-} from '../data/mockData';
+} from '../constants/jakarta';
 import { GooglePlacesDiscoveryModal } from '../components/GooglePlacesDiscoveryModal';
 import { RandomExploreModal } from '../components/home/RandomExplore';
 import { JakartaRegion } from '../types';

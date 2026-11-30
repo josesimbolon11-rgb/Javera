@@ -28,7 +28,8 @@ export const AdminNotificationModal: React.FC = () => {
     setAdminActiveTab,
     openNotificationTarget,
     currentUser,
-    currentPage
+    currentPage,
+    places
   } = useApp();
 
   const isAdmin = currentPage === 'admin' || currentUser?.role === 'admin';
@@ -357,7 +358,7 @@ export const AdminNotificationModal: React.FC = () => {
             <>
               <div className="flex items-center gap-2 text-[11px]">
                 <Compass className="w-3.5 h-3.5 text-blue-600" />
-                <span>180 Titik Destinasi Publik Jakarta</span>
+                <span>{places.length} Titik Destinasi Publik Jakarta</span>
               </div>
               <button
                 type="button"

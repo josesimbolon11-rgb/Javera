@@ -55,9 +55,9 @@ import {
   TEBET_ECO_PARK_IMAGE, 
   PERPUSNAS_IMAGE, 
   MBLOC_IMAGE 
-} from '../data/mockData';
+} from '../constants/jakarta';
 
-// 9 Standard Categories with matching metadata & icons
+// Visual icon & color lookup for standard categories (custom DB categories fall back gracefully)
 interface AdminCategoryMeta {
   id: CategoryId;
   name: string;
@@ -184,12 +184,16 @@ export const AdminView: React.FC = () => {
     reviews,
     users,
     currentUser,
+    adminStats,
     createPlace,
     updatePlace,
     deletePlace,
     deleteReview,
     createCategory,
+    updateCategory,
     deleteCategory,
+    sendAdminNotification,
+    deleteNotification,
     resetAllDataToDefault,
     openPlaceDetail,
     showToast,
@@ -273,9 +277,19 @@ export const AdminView: React.FC = () => {
   const [formBookingGuidelines, setFormBookingGuidelines] = useState<string>('Harap hadir 10 menit sebelum jadwal sesi dan tunjukkan e-tiket kepada petugas.');
   const [formBookingCancellation, setFormBookingCancellation] = useState<string>('Pembatalan gratis hingga 2 jam sebelum sesi kunjungan dimulai.');
 
-  // Form state for Category CRUD
+  // Form state for Category CRUD (Add + Edit)
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
   const [newCatName, setNewCatName] = useState('');
   const [newCatDesc, setNewCatDesc] = useState('');
+  const [isSavingPlace, setIsSavingPlace] = useState(false);
+  const [isSavingCategory, setIsSavingCategory] = useState(false);
+
+  // Admin Broadcast Notification form state
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifMessage, setNotifMessage] = useState('');
+  const [notifTargetRole, setNotifTargetRole] = useState<'all' | 'user' | 'admin'>('user');
+  const [notifType, setNotifType] = useState<'recommendation' | 'system' | 'place'>('system');
+  const [isSendingNotif, setIsSendingNotif] = useState(false);
 
   // Sync deep-link target booking from notification clicks
   useEffect(() => {
@@ -300,6 +314,22 @@ export const AdminView: React.FC = () => {
     }
   }, [adminPlaceStatusIntent, setAdminPlaceStatusIntent]);
 
+  // Merge DB categories with visual icon/color presets
+  const dynamicCategoriesMeta = useMemo<AdminCategoryMeta[]>(() => {
+    if (categories.length === 0) return NINE_CATEGORIES;
+    return categories.map((cat) => {
+      const preset = NINE_CATEGORIES.find((item) => item.id === cat.id);
+      return {
+        id: cat.id,
+        name: cat.name,
+        icon: preset?.icon || Layers,
+        description: cat.description || preset?.description || 'Kategori ruang publik Jakarta.',
+        badgeColor: preset?.badgeColor || 'text-blue-700 bg-blue-50 border-blue-200',
+        accentBg: preset?.accentBg || 'bg-blue-50 text-blue-600',
+      };
+    });
+  }, [categories]);
+
   // Helpers
   const currentCategoryMeta = useMemo(() => {
     if (selectedCategory === 'all') {
@@ -312,8 +342,8 @@ export const AdminView: React.FC = () => {
         accentBg: 'bg-slate-100 text-slate-700',
       };
     }
-    return NINE_CATEGORIES.find((c) => c.id === selectedCategory) || NINE_CATEGORIES[0];
-  }, [selectedCategory]);
+    return dynamicCategoriesMeta.find((c) => c.id === selectedCategory) || dynamicCategoriesMeta[0] || NINE_CATEGORIES[0];
+  }, [selectedCategory, dynamicCategoriesMeta]);
 
   // Navigate to Level 2: Pilih Wilayah
   const handleSelectCategory = (catId: CategoryId) => {
@@ -445,7 +475,7 @@ export const AdminView: React.FC = () => {
     );
   };
 
-  const handleSavePlace = (e: React.FormEvent) => {
+  const handleSavePlace = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim() || !formAddress.trim() || !formDesc.trim()) {
       showToast('Mohon lengkapi nama tempat, alamat, dan deskripsi.', 'warning');
@@ -494,13 +524,17 @@ export const AdminView: React.FC = () => {
       bookingConfig,
     };
 
-    if (editingPlaceId) {
-      updatePlace(editingPlaceId, placePayload);
-    } else {
-      createPlace(placePayload);
+    setIsSavingPlace(true);
+    try {
+      const ok = editingPlaceId
+        ? await updatePlace(editingPlaceId, placePayload)
+        : await createPlace(placePayload);
+      if (ok) {
+        setIsModalOpen(false);
+      }
+    } finally {
+      setIsSavingPlace(false);
     }
-
-    setIsModalOpen(false);
   };
 
   const handleConfirmDelete = () => {
@@ -510,22 +544,69 @@ export const AdminView: React.FC = () => {
     }
   };
 
-  const handleAddCategory = (e: React.FormEvent) => {
+  const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCatName.trim()) return;
 
-    const id = newCatName.toLowerCase().replace(/[^a-z0-9]/g, '') as CategoryId;
-    createCategory({
-      id,
-      name: newCatName.trim(),
-      description: newCatDesc.trim() || 'Fasilitas publik di Jakarta',
-      icon: 'Layers',
-      badgeColor: 'text-blue-700 bg-blue-50',
-      accentColor: '#2563EB',
-    });
+    setIsSavingCategory(true);
+    try {
+      if (editingCategoryId) {
+        const ok = await updateCategory(editingCategoryId, {
+          name: newCatName.trim(),
+          description: newCatDesc.trim() || 'Fasilitas publik di Jakarta',
+        });
+        if (ok) {
+          setEditingCategoryId(null);
+          setNewCatName('');
+          setNewCatDesc('');
+        }
+        return;
+      }
 
-    setNewCatName('');
-    setNewCatDesc('');
+      const id = newCatName.toLowerCase().replace(/[^a-z0-9]/g, '') as CategoryId;
+      if (!id) {
+        showToast('Nama kategori harus mengandung huruf atau angka.', 'warning');
+        return;
+      }
+      const ok = await createCategory({
+        id,
+        name: newCatName.trim(),
+        description: newCatDesc.trim() || 'Fasilitas publik di Jakarta',
+        icon: 'Layers',
+        badgeColor: 'text-blue-700 bg-blue-50',
+        accentColor: '#2563EB',
+      });
+
+      if (ok) {
+        setNewCatName('');
+        setNewCatDesc('');
+      }
+    } finally {
+      setIsSavingCategory(false);
+    }
+  };
+
+  const handleBroadcastNotification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!notifTitle.trim() || !notifMessage.trim()) {
+      showToast('Judul dan isi pesan notifikasi wajib diisi.', 'warning');
+      return;
+    }
+    setIsSendingNotif(true);
+    try {
+      const ok = await sendAdminNotification({
+        title: notifTitle.trim(),
+        message: notifMessage.trim(),
+        targetRole: notifTargetRole,
+        type: notifType,
+      });
+      if (ok) {
+        setNotifTitle('');
+        setNotifMessage('');
+      }
+    } finally {
+      setIsSendingNotif(false);
+    }
   };
 
   // Filtered Places for Level 3 (Daftar Tempat)
@@ -705,7 +786,7 @@ export const AdminView: React.FC = () => {
             <MapPin className="w-4 h-4 text-blue-600" />
           </div>
           <div className="text-3xl font-extrabold text-slate-900 mt-2.5 font-mono tabular-nums tracking-tight group-hover:text-blue-700 transition-colors">
-            {places.length}
+            {adminStats?.totalPlaces ?? places.length}
           </div>
           <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
             <span>5 wilayah DKI Jakarta</span>
@@ -724,12 +805,14 @@ export const AdminView: React.FC = () => {
             <Ticket className="w-4 h-4 text-emerald-600" />
           </div>
           <div className="text-3xl font-extrabold text-slate-900 mt-2.5 font-mono tabular-nums tracking-tight group-hover:text-emerald-700 transition-colors">
-            {bookings.length}
+            {adminStats?.totalBookings ?? bookings.length}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
-            <span className="font-semibold text-amber-700 tabular-nums">{bookingStats.belumDibooking} menunggu</span>
+          <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5 flex-wrap">
+            <span className="font-semibold text-amber-700 tabular-nums">{adminStats?.pendingBookings ?? bookingStats.belumDibooking} menunggu</span>
             <span aria-hidden="true">·</span>
-            <span className="font-semibold text-emerald-700 tabular-nums">{bookingStats.sudahDibooking} disetujui</span>
+            <span className="font-semibold text-emerald-700 tabular-nums">{adminStats?.approvedBookings ?? bookingStats.sudahDibooking} disetujui</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-semibold text-rose-700 tabular-nums">{adminStats?.rejectedBookings ?? bookingStats.ditolakDibatalkan} ditolak</span>
           </div>
         </button>
 
@@ -743,7 +826,7 @@ export const AdminView: React.FC = () => {
             <Star className="w-4 h-4 text-amber-500" />
           </div>
           <div className="text-3xl font-extrabold text-slate-900 mt-2.5 font-mono tabular-nums tracking-tight group-hover:text-amber-700 transition-colors">
-            {reviews.length}
+            {adminStats?.totalReviews ?? reviews.length}
           </div>
           <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
             <span>Rata-rata kota</span>
@@ -754,7 +837,7 @@ export const AdminView: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => setActiveAdminTab('notifications')}
+          onClick={() => setActiveAdminTab('users')}
           className="text-left bg-white p-5 rounded-2xl border border-slate-200/90 hover:border-slate-300 transition-colors cursor-pointer group"
         >
           <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
@@ -762,10 +845,10 @@ export const AdminView: React.FC = () => {
             <Bell className="w-4 h-4 text-slate-600" />
           </div>
           <div className="text-3xl font-extrabold text-slate-900 mt-2.5 font-mono tabular-nums tracking-tight">
-            {users.length}
+            {adminStats?.totalUsers ?? users.length}
           </div>
           <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
-            <span>{NINE_CATEGORIES.length} kategori aktif</span>
+            <span>{adminStats?.totalCategories ?? dynamicCategoriesMeta.length} kategori aktif</span>
             <span aria-hidden="true">·</span>
             <span className={`font-semibold tabular-nums ${unreadNotificationsCount > 0 ? 'text-blue-700' : 'text-slate-500'}`}>
               {unreadNotificationsCount} belum dibaca
@@ -1003,9 +1086,9 @@ export const AdminView: React.FC = () => {
                 </div>
               </div>
 
-              {/* 9 Category Cards Grid */}
+              {/* Category Cards Grid (from Neon DB) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                {NINE_CATEGORIES.map((cat, idx) => {
+                {dynamicCategoriesMeta.map((cat, idx) => {
                   const Icon = cat.icon;
                   const count = places.filter((p) => p.category === cat.id).length;
 
@@ -1490,13 +1573,30 @@ export const AdminView: React.FC = () => {
       {activeAdminTab === 'categories' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           <div className="bg-white p-5 rounded-2xl border border-slate-200/90 space-y-4 h-fit">
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Tambah Kategori Baru
-              </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Tambahkan klasifikasi fasilitas publik baru ke direktori kota.
-              </p>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {editingCategoryId ? 'Edit Kategori' : 'Tambah Kategori Baru'}
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {editingCategoryId
+                    ? `Perbarui nama atau deskripsi kategori (${editingCategoryId}).`
+                    : 'Tambahkan klasifikasi fasilitas publik baru ke database Neon.'}
+                </p>
+              </div>
+              {editingCategoryId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingCategoryId(null);
+                    setNewCatName('');
+                    setNewCatDesc('');
+                  }}
+                  className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  Batal
+                </button>
+              )}
             </div>
             <form onSubmit={handleAddCategory} className="space-y-3">
               <div>
@@ -1526,10 +1626,11 @@ export const AdminView: React.FC = () => {
               </div>
               <button
                 type="submit"
-                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                disabled={isSavingCategory}
+                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Simpan Kategori</span>
+                {editingCategoryId ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                <span>{isSavingCategory ? 'Menyimpan...' : editingCategoryId ? 'Simpan Perubahan' : 'Simpan Kategori'}</span>
               </button>
             </form>
           </div>
@@ -1557,14 +1658,28 @@ export const AdminView: React.FC = () => {
                       <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{cat.description}</p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => setCategoryToDelete(cat)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
-                      title="Hapus Kategori"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCategoryId(cat.id);
+                          setNewCatName(cat.name);
+                          setNewCatDesc(cat.description);
+                        }}
+                        className="p-1.5 text-slate-400 hover:text-amber-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                        title="Edit Kategori"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCategoryToDelete(cat)}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                        title="Hapus Kategori"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1705,7 +1820,7 @@ export const AdminView: React.FC = () => {
                 Notifikasi & Moderasi Sistem
               </h2>
               <p className="text-xs text-slate-500 mt-1 max-w-xl">
-                Pantau seluruh ulasan baru warga kota, tempat publik berstatus draf internal, dan pembaruan sistem direktori.
+                Pantau booking masuk, ulasan warga, draf tempat, serta kirim pengumuman real-time ke pengguna.
               </p>
             </div>
 
@@ -1720,6 +1835,61 @@ export const AdminView: React.FC = () => {
               </button>
             )}
           </div>
+
+          {/* Kirim Notifikasi Real-time ke Pengguna / Admin */}
+          <form onSubmit={handleBroadcastNotification} className="bg-white p-5 rounded-2xl border border-slate-200/90 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900">Kirim Notifikasi / Pengumuman Real-Time</h3>
+              <span className="text-[11px] font-medium text-emerald-700">Tersimpan ke Neon DB</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                required
+                value={notifTitle}
+                onChange={(e) => setNotifTitle(e.target.value)}
+                placeholder="Judul notifikasi..."
+                className="sm:col-span-2 px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+              <select
+                value={notifTargetRole}
+                onChange={(e) => setNotifTargetRole(e.target.value as 'all' | 'user' | 'admin')}
+                className="px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none bg-white font-medium cursor-pointer"
+              >
+                <option value="user">Target: Semua Pengguna</option>
+                <option value="all">Target: Pengguna & Admin</option>
+                <option value="admin">Target: Hanya Admin</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-start">
+              <textarea
+                rows={2}
+                required
+                value={notifMessage}
+                onChange={(e) => setNotifMessage(e.target.value)}
+                placeholder="Isi pesan pengumuman atau info fasilitas terbaru..."
+                className="sm:col-span-3 px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+              />
+              <div className="space-y-2">
+                <select
+                  value={notifType}
+                  onChange={(e) => setNotifType(e.target.value as 'recommendation' | 'system' | 'place')}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none bg-white font-medium cursor-pointer"
+                >
+                  <option value="system">Tipe: Sistem</option>
+                  <option value="recommendation">Tipe: Rekomendasi</option>
+                  <option value="place">Tipe: Info Tempat</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={isSendingNotif}
+                  className="w-full py-2 px-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                >
+                  {isSendingNotif ? 'Mengirim...' : 'Kirim Notifikasi'}
+                </button>
+              </div>
+            </div>
+          </form>
 
           {/* Notifications Feed */}
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden divide-y divide-slate-100">
@@ -1875,6 +2045,18 @@ export const AdminView: React.FC = () => {
                           Dibaca
                         </span>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteNotification(notif.id);
+                        }}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                        title="Hapus Notifikasi"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
                 );
@@ -2961,7 +3143,7 @@ export const AdminView: React.FC = () => {
                     onChange={(e) => setFormCategory(e.target.value as CategoryId)}
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none cursor-pointer capitalize bg-white font-medium"
                   >
-                    {NINE_CATEGORIES.map((c) => (
+                    {dynamicCategoriesMeta.map((c) => (
                       <option key={c.id} value={c.id}>{c.name}</option>
                     ))}
                   </select>
@@ -3328,9 +3510,10 @@ export const AdminView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-sm transition-colors cursor-pointer"
+                  disabled={isSavingPlace}
+                  className="px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-xl shadow-sm transition-colors cursor-pointer"
                 >
-                  {editingPlaceId ? 'Simpan Perubahan' : 'Terbitkan Tempat'}
+                  {isSavingPlace ? 'Menyimpan...' : editingPlaceId ? 'Simpan Perubahan' : 'Terbitkan Tempat'}
                 </button>
               </div>
             </form>
