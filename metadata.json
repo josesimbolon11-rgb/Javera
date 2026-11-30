@@ -1,0 +1,6 @@
+{
+  "name": "JAVERA — Direktori & Sistem Booking Ruang Publik Jakarta",
+  "description": "JAVERA — Platform direktori dan sistem reservasi ruang publik di Jakarta dengan formulir biodata pemesan, filter wilayah & kategori, verifikasi alasan tempat, serta monitoring status booking admin (Belum Dibooking, Sedang Diproses, Sudah Dibooking).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
