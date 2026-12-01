@@ -1,10 +1,10 @@
 import React from 'react';
 import { useApp } from '../context/AppContext';
-import { Compass, MapPin, Heart, ExternalLink, ShieldCheck } from 'lucide-react';
+import { Compass } from 'lucide-react';
 import { JAKARTA_REGIONS } from '../constants/jakarta';
 
 export const Footer: React.FC = () => {
-  const { setCurrentPage, setCategoryFilter, setRegionFilter, categories, switchRole } = useApp();
+  const { setCurrentPage, setCategoryFilter, setRegionFilter, categories } = useApp();
 
   return (
     <footer className="bg-white border-t border-slate-200 mt-20 pt-16 pb-12 text-slate-600">
@@ -120,15 +120,6 @@ export const Footer: React.FC = () => {
                   </button>
                 </li>
               ))}
-              <li className="pt-2 border-t border-slate-100">
-                <button
-                  onClick={() => switchRole('admin')}
-                  className="inline-flex items-center gap-1.5 text-purple-700 hover:text-purple-900 font-bold cursor-pointer"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Panel admin@javera.id</span>
-                </button>
-              </li>
             </ul>
           </div>
         </div>

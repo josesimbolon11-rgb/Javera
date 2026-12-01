@@ -15,18 +15,6 @@ import directoryRouter from './routes/directory.ts';
 
 dotenv.config();
 
-const parseAllowedOrigins = (): Set<string> => {
-  const raw = [process.env.FRONTEND_ORIGIN, process.env.CORS_ORIGINS]
-    .filter((v): v is string => Boolean(v && v.trim()))
-    .join(',');
-  return new Set(
-    raw
-      .split(',')
-      .map((origin) => origin.trim().replace(/\/+$/, ''))
-      .filter(Boolean)
-  );
-};
-
 export const createApp = (): express.Express => {
   validateAuthConfig();
 
@@ -35,8 +23,6 @@ export const createApp = (): express.Express => {
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
-
-  const allowedOrigins = parseAllowedOrigins();
 
   // Security headers (preserve iframe compatibility for preview/embedding)
   app.use((req, res, next) => {
@@ -50,8 +36,12 @@ export const createApp = (): express.Express => {
     next();
   });
 
-  // Strict origin-checked CORS for separated frontend/backend hosting (never wildcard '*')
+  // Strict same-origin CORS & no-store caching on /api so every Neon SQL update reflects live
   app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+
     const requestOrigin = req.get('origin')?.trim().replace(/\/+$/, '');
     if (requestOrigin) {
       const rawHost = req.get('x-forwarded-host') || req.get('host') || '';
@@ -60,17 +50,14 @@ export const createApp = (): express.Express => {
       const proto = rawProto.split(',')[0].trim();
       const selfOrigin = host ? `${proto}://${host}` : '';
 
-      const isAllowed =
-        requestOrigin === selfOrigin || allowedOrigins.has(requestOrigin);
-
-      if (isAllowed) {
+      if (requestOrigin === selfOrigin) {
         res.setHeader('Access-Control-Allow-Origin', requestOrigin);
         res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
         res.setHeader(
           'Access-Control-Allow-Headers',
-          'Content-Type, Authorization, x-admin-setup-token, X-Requested-With'
+          'Content-Type, Authorization, X-Requested-With'
         );
       } else if (req.method === 'OPTIONS') {
         res.status(403).json({ error: 'Origin tidak diizinkan oleh kebijakan CORS.' });

@@ -35,6 +35,20 @@ const requireDb = async (): Promise<boolean> => {
 
 // -------------------- REAL-TIME SSE STREAM --------------------
 router.get('/events/stream', requireAuth, (req: AuthRequest, res) => {
+  if (process.env.VERCEL) {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.status(200);
+    res.write(
+      `event: connected\ndata: ${JSON.stringify({
+        type: 'connected',
+        mode: 'serverless-polling',
+        timestamp: new Date().toISOString(),
+      })}\n\n`
+    );
+    res.end();
+    return;
+  }
   const userId = req.authUser!.sub;
   const role = req.authUser!.role;
   registerSseClient(userId, role, res);

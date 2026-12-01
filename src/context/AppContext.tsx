@@ -78,17 +78,17 @@ interface AppContextType {
     comment: string,
     visitType?: Review['visitType']
   ) => Promise<void>;
-  loginUser: (email: string, password?: string) => Promise<boolean>;
+  loginUser: (identifier: string, password?: string) => Promise<boolean>;
   registerUser: (
     name: string,
     email: string,
     password: string,
-    occupation?: string
+    occupation?: string,
+    username?: string
   ) => Promise<boolean>;
-  setupAdminPassword: (password: string, setupToken?: string) => Promise<boolean>;
+  setupAdminPassword: (password: string, identifier?: string) => Promise<boolean>;
   changeUserPassword: (currentPassword: string, newPassword: string) => Promise<string>;
   logoutUser: () => Promise<void>;
-  switchRole: (role: 'user' | 'admin') => Promise<void>;
 
   // Admin Operations
   createPlace: (
@@ -325,32 +325,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [syncSessionDataFromApi]);
 
-  // Real-time synchronization via SSE + visibility-aware fallback polling
+  // Live SQL synchronization for BOTH guests and signed-in users (focus, visibility, 5s polling, + SSE for signed-in)
   useEffect(() => {
-    if (!dbReady || !currentUser) return;
+    if (!dbReady) return;
 
-    const isAdmin = currentUser.role === 'admin';
     let isMounted = true;
+    const isAdmin = currentUser?.role === 'admin';
 
-    const refreshAllUserScoped = async (reason?: string) => {
+    const refreshLiveFromSql = async (reason?: string) => {
       try {
-        const [bookingsRes, notifRes, placesRes, catRes, revRes, usersRes, statsRes] =
+        const shouldRefreshPlaces = !reason || reason === 'place' || reason === 'review';
+        const shouldRefreshCategories = !reason || reason === 'category';
+        const shouldRefreshReviews = !reason || reason === 'review';
+
+        const [placesRes, catRes, revRes, meRes, bookingsRes, notifRes, usersRes, statsRes] =
           await Promise.allSettled([
-            isAdmin ? javeraApi.getAdminBookings() : javeraApi.getMyBookings(),
-            javeraApi.getNotifications(),
-            reason === 'place' || !reason ? javeraApi.getPlaces() : Promise.resolve(null),
-            reason === 'category' || !reason ? javeraApi.getCategories() : Promise.resolve(null),
-            reason === 'review' || !reason ? javeraApi.getReviews() : Promise.resolve(null),
-            isAdmin ? javeraApi.getUsers() : Promise.resolve(null),
-            isAdmin ? javeraApi.getAdminStats() : Promise.resolve(null),
+            shouldRefreshPlaces ? javeraApi.getPlaces() : Promise.resolve(null),
+            shouldRefreshCategories ? javeraApi.getCategories() : Promise.resolve(null),
+            shouldRefreshReviews ? javeraApi.getReviews() : Promise.resolve(null),
+            currentUser && !reason ? javeraApi.getMe() : Promise.resolve(null),
+            currentUser
+              ? isAdmin
+                ? javeraApi.getAdminBookings()
+                : javeraApi.getMyBookings()
+              : Promise.resolve(null),
+            currentUser ? javeraApi.getNotifications() : Promise.resolve(null),
+            currentUser && isAdmin ? javeraApi.getUsers() : Promise.resolve(null),
+            currentUser && isAdmin ? javeraApi.getAdminStats() : Promise.resolve(null),
           ]);
 
         if (!isMounted) return;
-        if (bookingsRes.status === 'fulfilled') setBookings(bookingsRes.value.bookings);
-        if (notifRes.status === 'fulfilled') setNotifications(notifRes.value.notifications);
         if (placesRes.status === 'fulfilled' && placesRes.value) setPlaces(placesRes.value.places);
         if (catRes.status === 'fulfilled' && catRes.value) setCategories(catRes.value.categories);
         if (revRes.status === 'fulfilled' && revRes.value) setReviews(revRes.value.reviews);
+
+        if (meRes.status === 'fulfilled' && meRes.value) {
+          setCurrentUser(meRes.value.user);
+        }
+        if (bookingsRes.status === 'fulfilled' && bookingsRes.value) {
+          setBookings(bookingsRes.value.bookings);
+        }
+        if (notifRes.status === 'fulfilled' && notifRes.value) {
+          setNotifications(notifRes.value.notifications);
+        }
         if (usersRes.status === 'fulfilled' && usersRes.value) setUsers(usersRes.value.users);
         if (statsRes.status === 'fulfilled' && statsRes.value) setAdminStats(statsRes.value.stats);
       } catch {
@@ -359,65 +376,80 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
 
     let eventSource: EventSource | null = null;
-    try {
-      eventSource = new EventSource(`${API_BASE}/events/stream`, {
-        withCredentials: true,
-      });
+    if (currentUser) {
+      try {
+        eventSource = new EventSource(`${API_BASE}/events/stream`, {
+          withCredentials: true,
+        });
 
-      const handleBookingCreated = () => {
-        refreshAllUserScoped('booking');
-        if (isAdmin) {
-          showToast('Permintaan booking baru masuk secara real-time!', 'info');
-        }
-      };
+        const handleBookingCreated = () => {
+          refreshLiveFromSql('booking');
+          if (isAdmin) {
+            showToast('Permintaan booking baru masuk secara real-time!', 'info');
+          }
+        };
 
-      const handleBookingUpdated = () => {
-        refreshAllUserScoped('booking');
-        if (!isAdmin) {
-          showToast('Status booking Anda baru saja diperbarui.', 'info');
-        }
-      };
+        const handleBookingUpdated = () => {
+          refreshLiveFromSql('booking');
+          if (!isAdmin) {
+            showToast('Status booking Anda baru saja diperbarui.', 'info');
+          }
+        };
 
-      const handlePlaceChanged = () => {
-        refreshAllUserScoped('place');
-      };
+        const handlePlaceChanged = () => refreshLiveFromSql('place');
+        const handleCategoryChanged = () => refreshLiveFromSql('category');
+        const handleReviewChanged = () => refreshLiveFromSql('review');
+        const handleNotificationNew = () => refreshLiveFromSql('notification');
 
-      const handleCategoryChanged = () => {
-        refreshAllUserScoped('category');
-      };
+        const handleConnected = (event: Event) => {
+          try {
+            const payload = JSON.parse((event as MessageEvent).data) as { mode?: string };
+            if (payload.mode === 'serverless-polling') {
+              eventSource?.close();
+              eventSource = null;
+            }
+          } catch {
+            // Ignore malformed handshake packet
+          }
+        };
 
-      const handleReviewChanged = () => {
-        refreshAllUserScoped('review');
-      };
-
-      const handleNotificationNew = () => {
-        refreshAllUserScoped('notification');
-      };
-
-      eventSource.addEventListener('booking:created', handleBookingCreated);
-      eventSource.addEventListener('booking:updated', handleBookingUpdated);
-      eventSource.addEventListener('place:created', handlePlaceChanged);
-      eventSource.addEventListener('place:updated', handlePlaceChanged);
-      eventSource.addEventListener('place:deleted', handlePlaceChanged);
-      eventSource.addEventListener('category:changed', handleCategoryChanged);
-      eventSource.addEventListener('review:changed', handleReviewChanged);
-      eventSource.addEventListener('notification:new', handleNotificationNew);
-    } catch {
-      // Fallback polling below handles environments without SSE
+        eventSource.addEventListener('connected', handleConnected);
+        eventSource.addEventListener('booking:created', handleBookingCreated);
+        eventSource.addEventListener('booking:updated', handleBookingUpdated);
+        eventSource.addEventListener('place:created', handlePlaceChanged);
+        eventSource.addEventListener('place:updated', handlePlaceChanged);
+        eventSource.addEventListener('place:deleted', handlePlaceChanged);
+        eventSource.addEventListener('category:changed', handleCategoryChanged);
+        eventSource.addEventListener('review:changed', handleReviewChanged);
+        eventSource.addEventListener('notification:new', handleNotificationNew);
+      } catch {
+        // Fallback polling below handles environments without SSE
+      }
     }
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshLiveFromSql();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     const pollInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        refreshAllUserScoped();
+        void refreshLiveFromSql();
       }
-    }, 15000);
+    }, 5000);
 
     return () => {
       isMounted = false;
       clearInterval(pollInterval);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       eventSource?.close();
     };
-  }, [dbReady, currentUser, showToast]);
+  }, [dbReady, currentUser?.id, currentUser?.role, showToast]);
 
   const visibleNotifications = useMemo(() => {
     const isAdminSession = currentUser?.role === 'admin' && currentPage === 'admin';
@@ -454,12 +486,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setCurrentPage = useCallback(
     (page: AppPage) => {
       if (page === 'admin' && currentUser?.role !== 'admin') {
-        setPendingPageAfterAuth('admin');
-        openAuthModal('login', 'admin@javera.id');
-        showToast(
-          'Akses Panel Admin memerlukan verifikasi akun admin@javera.id.',
-          'info'
-        );
+        if (!currentUser) {
+          setPendingPageAfterAuth('admin');
+          openAuthModal('login');
+        } else {
+          showToast('Halaman ini khusus untuk pengelola sistem.', 'warning');
+          setCurrentPageState('home');
+        }
         return;
       }
       if ((page === 'booking' || page === 'my-bookings') && !currentUser) {
@@ -849,7 +882,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   // Auth Operations (100% Backend + Neon DB)
-  const loginUser = async (email: string, password = ''): Promise<boolean> => {
+  const loginUser = async (identifier: string, password = ''): Promise<boolean> => {
     if (!dbReady) {
       throw new ApiError(
         dbError || 'Koneksi ke database Neon PostgreSQL belum siap.',
@@ -857,7 +890,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'DB_UNAVAILABLE'
       );
     }
-    const { user, token } = await javeraApi.login(email, password);
+    const { user, token } = await javeraApi.login(identifier, password);
     await syncSessionDataFromApi(user, token);
     finishAuthNavigation(user);
     showToast(`Selamat datang kembali, ${user.name}!`, 'success');
@@ -868,7 +901,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     name: string,
     email: string,
     password: string,
-    occupation?: string
+    occupation?: string,
+    username?: string
   ): Promise<boolean> => {
     if (!dbReady) {
       throw new ApiError(
@@ -877,14 +911,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'DB_UNAVAILABLE'
       );
     }
-    const { user, token } = await javeraApi.register(name, email, password, occupation);
+    const { user, token } = await javeraApi.register(name, email, password, occupation, username);
     await syncSessionDataFromApi(user, token);
     finishAuthNavigation(user);
     showToast('Pendaftaran akun berhasil & tersimpan di Neon PostgreSQL!', 'success');
     return true;
   };
 
-  const setupAdminPassword = async (password: string, setupToken?: string): Promise<boolean> => {
+  const setupAdminPassword = async (password: string, identifier?: string): Promise<boolean> => {
     if (!dbReady) {
       throw new ApiError(
         dbError || 'Neon Database (DATABASE_URL) belum terhubung.',
@@ -892,13 +926,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'DB_NOT_CONFIGURED'
       );
     }
-    const { user, token } = await javeraApi.setupAdminPassword(password, setupToken);
+    const { user, token } = await javeraApi.setupAdminPassword(password, identifier);
     await syncSessionDataFromApi(user, token);
     finishAuthNavigation(user);
-    showToast(
-      'Kata sandi admin@javera.id berhasil dibuat & Anda masuk ke Panel Admin.',
-      'success'
-    );
+    showToast('Kata sandi admin berhasil disimpan & Anda masuk ke Panel Admin.', 'success');
     return true;
   };
 
@@ -927,50 +958,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentPage === 'booking'
     ) {
       setCurrentPageState('home');
-    }
-  };
-
-  const switchRole = async (role: 'user' | 'admin') => {
-    if (!dbReady) {
-      showToast(
-        dbError || 'Database Neon PostgreSQL belum terhubung.',
-        'error'
-      );
-      return;
-    }
-
-    if (role === 'admin') {
-      if (currentUser?.role === 'admin') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        setCurrentPageState('admin');
-        return;
-      }
-
-      setPendingPageAfterAuth('admin');
-      openAuthModal('login', 'admin@javera.id');
-      showToast(
-        'Masukkan kata sandi admin@javera.id untuk membuka Panel Admin.',
-        'info'
-      );
-      return;
-    }
-
-    // Explicit opt-in Citizen Demo Session
-    try {
-      const { user, token } = await javeraApi.loginDemoUser();
-      await syncSessionDataFromApi(user, token);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      setCurrentPageState('home');
-      showToast(
-        `Masuk sebagai Pengguna Demo (${user.name}). Anda dapat memesan tempat & cek status booking.`,
-        'info'
-      );
-    } catch (err) {
-      const msg =
-        err instanceof ApiError
-          ? err.message
-          : 'Gagal memuat akun demo pengguna.';
-      showToast(msg, 'error');
     }
   };
 
@@ -1209,7 +1196,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setupAdminPassword,
         changeUserPassword,
         logoutUser,
-        switchRole,
         createPlace,
         updatePlace,
         deletePlace,

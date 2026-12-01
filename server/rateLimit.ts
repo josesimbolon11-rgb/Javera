@@ -158,8 +158,14 @@ export const loginRateLimiter = createRateLimiter({
   maxPerIdentity: 8,
   identityExtractor: (req) => {
     const body = req.body as Record<string, unknown> | undefined;
-    const rawEmail = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
-    return rawEmail || null;
+    const raw =
+      typeof body?.identifier === 'string'
+        ? body.identifier
+        : typeof body?.email === 'string'
+        ? body.email
+        : '';
+    const clean = raw.trim().toLowerCase();
+    return clean || null;
   },
   message: 'Terlalu banyak percobaan login. Silakan tunggu beberapa menit sebelum mencoba lagi.',
 });

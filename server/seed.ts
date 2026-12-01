@@ -78,20 +78,24 @@ export const seedDatabaseIfEmpty = async (): Promise<void> => {
       }
     }
 
-    // 3. Users (admin uses env passcode or first-run setup claim; citizen demo uses unreachable random hash unless registered)
+    // 3. Users (only inserted on empty DB; admin starts unclaimed so owner sets password via inline setup or SQL)
     const usersCount = await client.query<{ count: string }>('SELECT COUNT(*) AS count FROM users');
     if (Number(usersCount.rows[0]?.count || 0) === 0) {
       for (const u of INITIAL_USERS) {
-        const randomSeedSecret = crypto.randomBytes(32).toString('hex');
-        const pwHash = hashPassword(randomSeedSecret);
+        const pwHash =
+          u.role === 'admin'
+            ? ''
+            : hashPassword(crypto.randomBytes(32).toString('hex'));
+        const username = u.role === 'admin' ? 'admin' : null;
         await client.query(
-          `INSERT INTO users (id, name, email, password_hash, role, occupation, phone, favorites, history, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::timestamptz)
+          `INSERT INTO users (id, name, email, username, password_hash, role, occupation, phone, favorites, history, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11::timestamptz)
            ON CONFLICT (id) DO NOTHING`,
           [
             u.id,
             u.name,
             u.email.toLowerCase(),
+            username,
             pwHash,
             u.role,
             u.occupation || null,
@@ -200,7 +204,7 @@ export const seedDatabaseIfEmpty = async (): Promise<void> => {
           id: 'notif-user-booking-1',
           userId: 'usr-1',
           title: 'Booking Museum MACAN Disetujui',
-          message: 'Reservasi JAV-202610-4C9D di Museum MACAN telah disetujui admin@javera.id. E-tiket Anda sudah aktif.',
+          message: 'Reservasi JAV-202610-4C9D di Museum MACAN telah disetujui pengelola JAVERA. E-tiket Anda sudah aktif.',
           timeLabel: '10 mnt lalu',
           type: 'booking',
           isRead: false,

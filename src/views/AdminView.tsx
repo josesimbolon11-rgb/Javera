@@ -213,7 +213,7 @@ export const AdminView: React.FC = () => {
     bookings,
     updateBookingStatus,
     cancelBooking,
-    switchRole,
+    setCurrentPage: navigatePage,
   } = useApp();
 
   // Booking Management States
@@ -716,6 +716,10 @@ export const AdminView: React.FC = () => {
   }, [bookings, bookingStatusFilter, bookingRegionFilter, bookingCategoryFilter, bookingDateFilter, bookingSearchQuery]);
 
 
+  if (currentUser?.role !== 'admin') {
+    return null;
+  }
+
   return (
     <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
       {/* Executive Workspace Header */}
@@ -731,7 +735,7 @@ export const AdminView: React.FC = () => {
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-0.5">
               <span>Direktori Publik DKI Jakarta</span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono font-semibold text-slate-700">admin@javera.id</span>
+              <span className="font-mono font-semibold text-slate-700">{currentUser.email}</span>
               <span aria-hidden="true">·</span>
               <span>Pengelola Sistem</span>
             </div>
@@ -742,12 +746,12 @@ export const AdminView: React.FC = () => {
         <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap shrink-0">
           <button
             type="button"
-            onClick={() => switchRole('user')}
+            onClick={() => navigatePage('home')}
             className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            title="Beralih ke tampilan Pengguna (Warga)"
+            title="Kembali ke Beranda Publik"
           >
-            <User className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Tampilan Pengguna</span>
+            <User className="w-3.5 h-3.5 text-blue-600" />
+            <span>Beranda Publik</span>
           </button>
 
           <button
@@ -866,7 +870,7 @@ export const AdminView: React.FC = () => {
               Menu Pengelolaan
             </span>
             <span className="text-xs font-bold text-slate-900 font-mono block mt-0.5 truncate">
-              admin@javera.id
+              {currentUser.email}
             </span>
           </div>
 

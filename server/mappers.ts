@@ -17,6 +17,7 @@ export interface DbUserRow {
   id: string;
   name: string;
   email: string;
+  username?: string | null;
   password_hash: string;
   role: 'user' | 'admin';
   occupation: string | null;

@@ -131,21 +131,33 @@ export const bookingCancelSchema = z.object({
   reason: z.string().trim().max(400).optional(),
 });
 
-export const loginSchema = z.object({
-  email: z.string().trim().email('Format email tidak valid').max(160),
-  password: z.string().min(4, 'Kata sandi minimal 4 karakter').max(128),
-});
+export const loginSchema = z
+  .object({
+    identifier: z.string().trim().min(2, 'Masukkan username atau email').max(160).optional(),
+    email: z.string().trim().min(2, 'Masukkan username atau email').max(160).optional(),
+    password: z.string().min(4, 'Kata sandi minimal 4 karakter').max(128),
+  })
+  .refine((data) => Boolean((data.identifier || data.email || '').trim()), {
+    message: 'Masukkan username atau email.',
+  });
 
 export const registerSchema = z.object({
   name: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter').max(120),
   email: z.string().trim().email('Format email tidak valid').max(160),
+  username: z
+    .string()
+    .trim()
+    .min(3, 'Username minimal 3 karakter')
+    .max(60)
+    .regex(/^[a-zA-Z0-9._-]+$/, 'Username hanya boleh berisi huruf, angka, titik, garis bawah, atau tanda hubung')
+    .optional(),
   password: z.string().min(4, 'Kata sandi minimal 4 karakter').max(128),
   occupation: z.string().trim().max(120).optional(),
 });
 
 export const adminSetupSchema = z.object({
+  identifier: z.string().trim().min(2).max(160).optional(),
   password: z.string().min(6, 'Kata sandi admin minimal 6 karakter').max(128),
-  setupToken: z.string().trim().min(1).max(256).optional(),
 });
 
 export const reviewCreateSchema = z.object({

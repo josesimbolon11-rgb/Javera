@@ -7,7 +7,6 @@ import React, { useState, useEffect } from 'react';
 import { APIProvider } from '@vis.gl/react-google-maps';
 import { AppProvider, useApp } from './context/AppContext';
 import { Navbar } from './components/Navbar';
-import { RoleSwitcherBar } from './components/RoleSwitcherBar';
 import { Footer } from './components/Footer';
 import { Toast } from './components/Toast';
 import { AuthModal } from './components/AuthModal';
@@ -27,7 +26,7 @@ import { MyBookingsView } from './views/MyBookingsView';
 import { BookingModal } from './components/BookingModal';
 
 const MainContent: React.FC = () => {
-  const { currentPage, dbReady, dbError, isLoading } = useApp();
+  const { currentPage, currentUser, dbReady, dbError, isLoading } = useApp();
   const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -75,9 +74,6 @@ const MainContent: React.FC = () => {
         </div>
       )}
 
-      {/* Top Multi-Role Switcher Bar (Pengguna & Admin JAVERA) */}
-      <RoleSwitcherBar />
-
       <Navbar 
         mobileMenuOpen={mobileMenuOpen} 
         setMobileMenuOpen={setMobileMenuOpen}
@@ -97,7 +93,8 @@ const MainContent: React.FC = () => {
             {currentPage === 'my-bookings' && <MyBookingsView />}
             {currentPage === 'detail' && <DetailView />}
             {currentPage === 'profile' && <ProfileView />}
-            {currentPage === 'admin' && <AdminView />}
+            {currentPage === 'admin' && currentUser?.role === 'admin' && <AdminView />}
+            {currentPage === 'admin' && currentUser?.role !== 'admin' && <HomeView />}
             {currentPage === 'about' && <AboutView />}
           </>
         )}

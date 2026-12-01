@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { BookingRecord, JakartaRegion, Place } from '../types';
 import {
@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   AlertCircle,
   ChevronRight,
-  ShieldCheck,
   Ticket,
   ArrowRight,
   ArrowLeft,
@@ -74,7 +73,6 @@ export const BookingModal: React.FC = () => {
     setSelectedBookingId,
     places,
     categories,
-    switchRole,
   } = useApp();
 
   // 4-step wizard:
@@ -161,9 +159,25 @@ export const BookingModal: React.FC = () => {
     });
   }, [places, filterCategory, filterRegion, placeKeyword]);
 
-  // Reset form when modal opens
+  const wasOpenRef = useRef(false);
+  const lastTargetPlaceIdRef = useRef<string | null>(null);
+
+  // Initialize form ONLY when modal opens (never reset on 5s live polling updates)
   useEffect(() => {
-    if (isBookingModalOpen) {
+    if (!isBookingModalOpen) {
+      wasOpenRef.current = false;
+      lastTargetPlaceIdRef.current = null;
+      return;
+    }
+
+    const targetId = bookingTargetPlace?.id || null;
+    const justOpened = !wasOpenRef.current;
+    const targetChanged = targetId !== null && targetId !== lastTargetPlaceIdRef.current;
+
+    if (justOpened || targetChanged) {
+      wasOpenRef.current = true;
+      lastTargetPlaceIdRef.current = targetId;
+
       setCurrentStep(1);
       setVisitorName(currentUser?.name || '');
       setVisitorPhone(currentUser?.phone || '081234567890');
@@ -178,9 +192,9 @@ export const BookingModal: React.FC = () => {
 
       setOriginRegion('Jakarta Pusat');
       setPlaceKeyword('');
-      setSelectedPlaceId(initialPlace.id);
-      setFilterCategory(bookingTargetPlace ? initialPlace.category : 'all');
-      setFilterRegion(bookingTargetPlace ? initialPlace.region : 'Semua Wilayah');
+      setSelectedPlaceId(initialPlace?.id || '');
+      setFilterCategory(bookingTargetPlace && initialPlace ? initialPlace.category : 'all');
+      setFilterRegion(bookingTargetPlace && initialPlace ? initialPlace.region : 'Semua Wilayah');
 
       setVisitDate(tomorrowStr);
       setBookingReason('');
@@ -189,32 +203,48 @@ export const BookingModal: React.FC = () => {
       setSuccessBooking(null);
       setPaymentMethod('QRIS');
 
-      const slots = initialPlace.bookingConfig?.availableSlots || [
-        '09:00 - 11:30 WIB',
-        '13:00 - 15:30 WIB',
-        '16:00 - 18:30 WIB',
-      ];
-      setSelectedSlot(slots[0]);
-
-      const services = initialPlace.bookingConfig?.services || ['Akses Reguler'];
-      setSelectedService(services[0]);
-      setVisitorCount(1);
-    }
-  }, [isBookingModalOpen, bookingTargetPlace, currentUser, places, tomorrowStr]);
-
-  // Sync slots & service when destination place changes
-  useEffect(() => {
-    if (activePlace) {
-      const slots = activeConfig?.availableSlots || [
+      const slots = initialPlace?.bookingConfig?.availableSlots || [
         '09:00 - 11:30 WIB',
         '13:00 - 15:30 WIB',
         '16:00 - 18:30 WIB',
       ];
       setSelectedSlot(slots[0] || '09:00 - 11:30 WIB');
-      const svcs = activeConfig?.services || ['Akses Reguler'];
-      setSelectedService(svcs[0] || 'Akses Reguler');
+
+      const services = initialPlace?.bookingConfig?.services || ['Akses Reguler'];
+      setSelectedService(services[0] || 'Akses Reguler');
+      setVisitorCount(1);
     }
-  }, [activePlace, activeConfig]);
+  }, [isBookingModalOpen, bookingTargetPlace, currentUser, places, tomorrowStr]);
+
+  // Populate initial place if places finished loading after modal opened
+  useEffect(() => {
+    if (isBookingModalOpen && !selectedPlaceId && places.length > 0) {
+      const fallback =
+        bookingTargetPlace ||
+        places.find((p) => p.bookingConfig?.isBookingAvailable) ||
+        places[0];
+      if (fallback) setSelectedPlaceId(fallback.id);
+    }
+  }, [isBookingModalOpen, selectedPlaceId, places, bookingTargetPlace]);
+
+  // Sync slots & service ONLY when selected destination place ID changes
+  const activePlaceId = activePlace?.id || '';
+  useEffect(() => {
+    if (!activePlaceId) return;
+    const slots = activeConfig?.availableSlots || [
+      '09:00 - 11:30 WIB',
+      '13:00 - 15:30 WIB',
+      '16:00 - 18:30 WIB',
+    ];
+    setSelectedSlot((prev) =>
+      prev && slots.includes(prev) ? prev : slots[0] || '09:00 - 11:30 WIB'
+    );
+    const svcs = activeConfig?.services || ['Akses Reguler'];
+    setSelectedService((prev) =>
+      prev && svcs.includes(prev) ? prev : svcs[0] || 'Akses Reguler'
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePlaceId]);
 
   if (!isBookingModalOpen || !activePlace) return null;
 
@@ -503,9 +533,17 @@ export const BookingModal: React.FC = () => {
                   min={5}
                   max={120}
                   value={visitorAge}
-                  onChange={(e) =>
-                    setVisitorAge(e.target.value === '' ? '' : parseInt(e.target.value))
-                  }
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    if (raw === '') {
+                      setVisitorAge('');
+                      return;
+                    }
+                    const parsed = parseInt(raw, 10);
+                    if (!Number.isNaN(parsed)) {
+                      setVisitorAge(parsed);
+                    }
+                  }}
                   placeholder="Contoh: 22"
                   className="w-full px-3.5 py-2.5 text-xs bg-slate-50 focus:bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-medium text-slate-900 font-mono"
                 />
@@ -1311,23 +1349,6 @@ export const BookingModal: React.FC = () => {
               >
                 <span>Cek Hasil di Booking Saya</span>
                 <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="mt-2 pt-3 border-t border-slate-100 text-center">
-              <p className="text-[11px] text-slate-500 mb-1.5">
-                Ingin langsung memproses & menyetujui tiket ini sebagai admin?
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  closeBookingModal();
-                  switchRole('admin');
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 text-xs font-bold transition-colors cursor-pointer"
-              >
-                <ShieldCheck className="w-4 h-4 text-purple-600" />
-                <span>Beralih ke admin@javera.id & Proses Tiket Ini →</span>
               </button>
             </div>
           </div>

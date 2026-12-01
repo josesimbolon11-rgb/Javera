@@ -340,7 +340,7 @@ export const AdminNotificationModal: React.FC = () => {
             <>
               <div className="flex items-center gap-2 text-[11px]">
                 <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
-                <span>Sesi admin@javera.id Aktif</span>
+                <span>Sesi {currentUser?.name || 'Admin'} Aktif</span>
               </div>
               <button
                 type="button"

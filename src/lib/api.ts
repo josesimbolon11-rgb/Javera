@@ -30,12 +30,7 @@ export const setApiAuthToken = (token: string | null): void => {
 
 export const getApiAuthToken = (): string | null => inMemoryToken;
 
-const rawApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
-export const API_BASE = rawApiBase
-  ? rawApiBase.endsWith('/api')
-    ? rawApiBase
-    : `${rawApiBase}/api`
-  : '/api';
+export const API_BASE = '/api';
 
 async function request<T>(
   path: string,
@@ -56,6 +51,7 @@ async function request<T>(
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
     credentials: 'include',
+    cache: 'no-store',
     headers,
   });
 
@@ -72,7 +68,7 @@ async function request<T>(
   if (!response.ok) {
     const fallbackMessage =
       response.status === 403
-        ? 'Akses ditolak (status 403). Pastikan akun memiliki izin atau konfigurasi ADMIN_PASSCODE di Secrets server sudah aktif.'
+        ? 'Akses ditolak (status 403). Anda tidak memiliki izin untuk tindakan ini.'
         : `Permintaan API gagal (status ${response.status})`;
     const errorMessage =
       typeof data.error === 'string' && data.error.trim() ? data.error : fallbackMessage;
@@ -102,10 +98,8 @@ export interface HealthResponse {
 }
 
 export interface AdminStatusResponse {
-  envConfigured: boolean;
-  setupTokenConfigured: boolean;
   adminClaimed: boolean;
-  setupLocked: boolean;
+  needsSetup: boolean;
   databaseConfigured: boolean;
   databaseConnected?: boolean;
   pgCode?: string;
@@ -208,33 +202,38 @@ export const javeraApi = {
 
   getAdminStatus: () => request<AdminStatusResponse>('/auth/admin-status', {}, { skipAuth: true }),
 
-  setupAdminPassword: (password: string, setupToken?: string) =>
+  setupAdminPassword: (password: string, identifier?: string) =>
     request<{ user: User; token: string }>(
       '/auth/admin-setup',
       {
         method: 'POST',
-        headers: setupToken ? { 'x-admin-setup-token': setupToken } : undefined,
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, identifier }),
       },
       { skipAuth: true }
     ),
 
-  login: (email: string, password: string) =>
+  login: (identifier: string, password: string) =>
     request<{ user: User; token: string }>(
       '/auth/login',
       {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ identifier, password }),
       },
       { skipAuth: true }
     ),
 
-  register: (name: string, email: string, password: string, occupation?: string) =>
+  register: (
+    name: string,
+    email: string,
+    password: string,
+    occupation?: string,
+    username?: string
+  ) =>
     request<{ user: User; token: string }>(
       '/auth/register',
       {
         method: 'POST',
-        body: JSON.stringify({ name, email, password, occupation }),
+        body: JSON.stringify({ name, email, password, occupation, username: username || undefined }),
       },
       { skipAuth: true }
     ),
@@ -254,15 +253,6 @@ export const javeraApi = {
       {
         method: 'POST',
         body: JSON.stringify({ email }),
-      },
-      { skipAuth: true }
-    ),
-
-  loginDemoUser: () =>
-    request<{ user: User; token: string }>(
-      '/auth/demo-user',
-      {
-        method: 'POST',
       },
       { skipAuth: true }
     ),

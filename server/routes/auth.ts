@@ -11,9 +11,9 @@ import {
   clearSessionCookie,
   createSessionToken,
   hashPassword,
+  isScryptHash,
   requireAuth,
   setSessionCookie,
-  verifyEnvPasscode,
   verifyPassword,
 } from '../auth.ts';
 import type { AuthRequest } from '../auth.ts';
@@ -45,20 +45,11 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
   };
 
   router.get('/admin-status', async (_req, res) => {
-    const envConfigured = Boolean(
-      process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim()
-    );
-    const setupTokenConfigured = Boolean(
-      process.env.ADMIN_SETUP_TOKEN && process.env.ADMIN_SETUP_TOKEN.trim()
-    );
     const databaseConfigured = deps.isDatabaseConfigured();
-
     if (!databaseConfigured) {
       res.json({
-        envConfigured,
-        setupTokenConfigured,
         adminClaimed: false,
-        setupLocked: !envConfigured && !setupTokenConfigured,
+        needsSetup: false,
         databaseConfigured: false,
         databaseConnected: false,
       });
@@ -67,17 +58,15 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
 
     try {
       await deps.ensureDatabaseReady();
-      const result = await deps.query<{ value: string }>(
-        'SELECT value FROM system_settings WHERE key = $1',
-        ['admin_password_hash']
+      const result = await deps.query<{ password_hash: string }>(
+        `SELECT password_hash FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1`
       );
-      const adminClaimed = result.rows.length > 0;
+      const adminRow = result.rows[0];
+      const hasPassword = Boolean(adminRow && adminRow.password_hash && adminRow.password_hash.trim().length > 0);
 
       res.json({
-        envConfigured,
-        setupTokenConfigured,
-        adminClaimed,
-        setupLocked: !envConfigured && !setupTokenConfigured && !adminClaimed,
+        adminClaimed: hasPassword,
+        needsSetup: Boolean(adminRow && !hasPassword),
         databaseConfigured: true,
         databaseConnected: true,
       });
@@ -85,10 +74,8 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
       const info = extractDbErrorInfo(error);
       console.error('[Auth Admin Status]', info.pgCode || '', info.safeReason);
       res.json({
-        envConfigured,
-        setupTokenConfigured,
         adminClaimed: false,
-        setupLocked: !envConfigured && !setupTokenConfigured,
+        needsSetup: false,
         databaseConfigured: true,
         databaseConnected: false,
         pgCode: info.pgCode,
@@ -96,40 +83,13 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
     }
   });
 
+  // One-time inline claim ONLY if an admin row exists in SQL with an empty password_hash
   router.post('/admin-setup', adminSetupRateLimiter, async (req, res) => {
     try {
       const parsed = adminSetupSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({
-          error: parsed.error.issues[0]?.message || 'Input setup admin tidak valid.',
-        });
-        return;
-      }
-
-      if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim()) {
-        res.status(403).json({
-          error: 'Passcode admin sudah dikunci melalui environment variable server.',
-          code: 'ADMIN_PASSCODE_CONFIGURED',
-        });
-        return;
-      }
-
-      const expectedSetupToken = process.env.ADMIN_SETUP_TOKEN?.trim() || '';
-      if (!expectedSetupToken) {
-        res.status(403).json({
-          error:
-            'Endpoint klaim admin dinonaktifkan. Konfigurasikan ADMIN_PASSCODE atau ADMIN_SETUP_TOKEN di Secrets server.',
-          code: 'ADMIN_SETUP_LOCKED',
-        });
-        return;
-      }
-
-      const candidateSetupToken =
-        req.get('x-admin-setup-token')?.trim() || parsed.data.setupToken?.trim() || '';
-      if (!candidateSetupToken || !verifyEnvPasscode(candidateSetupToken, expectedSetupToken)) {
-        res.status(403).json({
-          error: 'Token setup admin tidak valid atau tidak disertakan.',
-          code: 'INVALID_SETUP_TOKEN',
+          error: parsed.error.issues[0]?.message || 'Input kata sandi admin tidak valid.',
         });
         return;
       }
@@ -143,40 +103,44 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
       }
 
       const pwHash = hashPassword(parsed.data.password);
+      const identifierLower = (parsed.data.identifier || '').trim().toLowerCase();
 
       const claimedAdminRow = await deps.withTransaction(async (client) => {
-        const insertedSetting = await client.query<{ key: string }>(
-          `INSERT INTO system_settings (key, value, updated_at)
-           VALUES ($1, $2, NOW())
-           ON CONFLICT (key) DO NOTHING
-           RETURNING key`,
-          ['admin_password_hash', pwHash]
-        );
+        const target = identifierLower
+          ? await client.query<DbUserRow>(
+              `SELECT * FROM users
+               WHERE role = 'admin'
+                 AND (LOWER(email) = $1 OR LOWER(COALESCE(username, '')) = $1 OR LOWER(name) = $1)
+               LIMIT 1`,
+              [identifierLower]
+            )
+          : await client.query<DbUserRow>(
+              `SELECT * FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1`
+            );
 
-        if (insertedSetting.rows.length === 0) {
-          return null;
-        }
-
-        const updatedAdmin = await client.query<DbUserRow>(
-          `UPDATE users
-           SET password_hash = $1
-           WHERE LOWER(email) = $2 AND role = 'admin'
-           RETURNING *`,
-          [pwHash, 'admin@javera.id']
-        );
-
-        const row = updatedAdmin.rows[0];
-        if (!row) {
+        const adminRow = target.rows[0];
+        if (!adminRow) {
           throw new Error('ADMIN_ACCOUNT_MISSING');
         }
 
-        return row;
+        if (adminRow.password_hash && adminRow.password_hash.trim().length > 0) {
+          return null;
+        }
+
+        const updated = await client.query<DbUserRow>(
+          `UPDATE users
+           SET password_hash = $1
+           WHERE id = $2 AND (password_hash IS NULL OR password_hash = '')
+           RETURNING *`,
+          [pwHash, adminRow.id]
+        );
+
+        return updated.rows[0] || null;
       });
 
       if (!claimedAdminRow) {
         res.status(409).json({
-          error:
-            'Kata sandi admin sudah dibuat sebelumnya. Silakan masuk melalui formulir login.',
+          error: 'Kata sandi admin sudah diatur di database. Silakan masuk melalui formulir login.',
           code: 'ADMIN_ALREADY_CLAIMED',
         });
         return;
@@ -188,7 +152,7 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
       res.status(201).json({ user, token });
     } catch (error) {
       console.error('[Auth Admin Setup]', error instanceof Error ? error.message : error);
-      res.status(500).json({ error: 'Gagal menyiapkan kata sandi admin.' });
+      res.status(500).json({ error: 'Gagal menyimpan kata sandi admin.' });
     }
   });
 
@@ -210,58 +174,58 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
         return;
       }
 
-      const emailLower = parsed.data.email.toLowerCase();
+      const identifier = (parsed.data.identifier || parsed.data.email || '').trim().toLowerCase();
       const password = parsed.data.password;
 
       const userRes = await deps.query<DbUserRow>(
-        'SELECT * FROM users WHERE LOWER(email) = $1 LIMIT 1',
-        [emailLower]
+        `SELECT * FROM users
+         WHERE LOWER(email) = $1
+            OR LOWER(COALESCE(username, '')) = $1
+            OR LOWER(name) = $1
+         ORDER BY
+           CASE
+             WHEN LOWER(email) = $1 THEN 0
+             WHEN LOWER(COALESCE(username, '')) = $1 THEN 1
+             ELSE 2
+           END,
+           created_at ASC
+         LIMIT 5`,
+        [identifier]
       );
-      const dbUser = userRes.rows[0];
 
-      if (emailLower === 'admin@javera.id') {
-        const envPasscode = process.env.ADMIN_PASSCODE?.trim();
-        let authorized = false;
-
-        if (envPasscode) {
-          authorized = verifyEnvPasscode(password, envPasscode);
-        } else {
-          const settingRes = await deps.query<{ value: string }>(
-            'SELECT value FROM system_settings WHERE key = $1',
-            ['admin_password_hash']
-          );
-          const claimedHash = settingRes.rows[0]?.value;
-          if (!claimedHash) {
-            const hasSetupToken = Boolean(process.env.ADMIN_SETUP_TOKEN?.trim());
-            res.status(403).json({
-              error: hasSetupToken
-                ? 'Kata sandi admin belum dibuat. Gunakan ADMIN_SETUP_TOKEN untuk mengklaim akun admin.'
-                : 'Akses login admin belum diaktifkan. Silakan atur ADMIN_PASSCODE pada Secrets server.',
-              code: hasSetupToken ? 'ADMIN_SETUP_REQUIRED' : 'ADMIN_SETUP_LOCKED',
-            });
-            return;
-          }
-          authorized = verifyPassword(password, claimedHash);
-        }
-
-        if (!authorized || !dbUser || dbUser.role !== 'admin') {
-          res.status(401).json({ error: 'Email atau kata sandi admin salah.' });
-          return;
-        }
-
-        const user = mapUserRow(dbUser);
-        const token = createSessionToken(user);
-        setSessionCookie(req, res, token);
-        res.json({ user, token });
+      if (userRes.rows.length === 0) {
+        res.status(401).json({ error: 'Username/email atau password salah.' });
         return;
       }
 
-      if (!dbUser || !verifyPassword(password, dbUser.password_hash)) {
-        res.status(401).json({ error: 'Email atau kata sandi salah.' });
+      // If an admin account was freshly seeded without a password_hash, allow inline first-run setup
+      const unclaimedAdmin = userRes.rows.find(
+        (u) => u.role === 'admin' && (!u.password_hash || u.password_hash.trim() === '')
+      );
+      if (unclaimedAdmin) {
+        res.status(403).json({
+          error: 'Kata sandi admin belum diatur. Silakan buat kata sandi baru untuk akun admin.',
+          code: 'ADMIN_SETUP_REQUIRED',
+        });
         return;
       }
 
-      const user = mapUserRow(dbUser);
+      const matchedUser = userRes.rows.find((u) => verifyPassword(password, u.password_hash || ''));
+      if (!matchedUser) {
+        res.status(401).json({ error: 'Username/email atau password salah.' });
+        return;
+      }
+
+      // Upgrade direct SQL-inserted plaintext password_hash to scrypt transparently
+      if (!isScryptHash(matchedUser.password_hash)) {
+        const upgradedHash = hashPassword(password);
+        await deps.query('UPDATE users SET password_hash = $1 WHERE id = $2', [
+          upgradedHash,
+          matchedUser.id,
+        ]);
+      }
+
+      const user = mapUserRow(matchedUser);
       const token = createSessionToken(user);
       setSessionCookie(req, res, token);
       res.json({ user, token });
@@ -269,7 +233,11 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
       const info = extractDbErrorInfo(error);
       console.error('[Auth Login]', info.pgCode || '', info.safeReason);
       if (info.pgCode) {
-        res.status(503).json({ error: 'Koneksi ke database Neon sedang bermasalah.', code: 'DB_UNAVAILABLE', pgCode: info.pgCode });
+        res.status(503).json({
+          error: 'Koneksi ke database Neon sedang bermasalah.',
+          code: 'DB_UNAVAILABLE',
+          pgCode: info.pgCode,
+        });
         return;
       }
       res.status(500).json({ error: 'Terjadi kesalahan saat masuk ke akun.' });
@@ -287,12 +255,7 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
       }
 
       const emailLower = parsed.data.email.toLowerCase();
-      if (emailLower === 'admin@javera.id') {
-        res.status(403).json({
-          error: 'Email admin@javera.id dicadangkan untuk pengelola sistem.',
-        });
-        return;
-      }
+      const usernameLower = parsed.data.username ? parsed.data.username.trim().toLowerCase() : null;
 
       if (!(await requireDb())) {
         res.status(503).json({
@@ -303,12 +266,15 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
       }
 
       const existing = await deps.query<{ id: string }>(
-        'SELECT id FROM users WHERE LOWER(email) = $1 LIMIT 1',
-        [emailLower]
+        `SELECT id FROM users
+         WHERE LOWER(email) = $1
+            OR ($2::text IS NOT NULL AND LOWER(COALESCE(username, '')) = $2)
+         LIMIT 1`,
+        [emailLower, usernameLower]
       );
       if (existing.rows.length > 0) {
         res.status(409).json({
-          error: 'Email ini sudah terdaftar. Silakan masuk melalui tab Login.',
+          error: 'Email atau username sudah terdaftar. Silakan masuk melalui halaman Login.',
         });
         return;
       }
@@ -317,10 +283,17 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
       const pwHash = hashPassword(parsed.data.password);
 
       const inserted = await deps.query<DbUserRow>(
-        `INSERT INTO users (id, name, email, password_hash, role, occupation, favorites, history)
-         VALUES ($1, $2, $3, $4, 'user', $5, '[]'::jsonb, '[]'::jsonb)
+        `INSERT INTO users (id, name, email, username, password_hash, role, occupation, favorites, history)
+         VALUES ($1, $2, $3, $4, $5, 'user', $6, '[]'::jsonb, '[]'::jsonb)
          RETURNING *`,
-        [newId, parsed.data.name, emailLower, pwHash, parsed.data.occupation || 'Masyarakat Umum']
+        [
+          newId,
+          parsed.data.name,
+          emailLower,
+          usernameLower,
+          pwHash,
+          parsed.data.occupation || 'Masyarakat Umum',
+        ]
       );
 
       const user = mapUserRow(inserted.rows[0]);
@@ -331,40 +304,14 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
       const info = extractDbErrorInfo(error);
       console.error('[Auth Register]', info.pgCode || '', info.safeReason);
       if (info.pgCode) {
-        res.status(503).json({ error: 'Koneksi ke database Neon sedang bermasalah.', code: 'DB_UNAVAILABLE', pgCode: info.pgCode });
-        return;
-      }
-      res.status(500).json({ error: 'Gagal mendaftarkan akun baru.' });
-    }
-  });
-
-  // Citizen-only quick demo session (strictly role = 'user', never grants admin)
-  router.post('/demo-user', async (req, res) => {
-    try {
-      if (!(await requireDb())) {
         res.status(503).json({
-          error: 'Neon Database (DATABASE_URL) belum dikonfigurasi.',
-          code: 'DB_NOT_CONFIGURED',
+          error: 'Koneksi ke database Neon sedang bermasalah.',
+          code: 'DB_UNAVAILABLE',
+          pgCode: info.pgCode,
         });
         return;
       }
-
-      const userRes = await deps.query<DbUserRow>(
-        `SELECT * FROM users WHERE role = 'user' ORDER BY created_at ASC LIMIT 1`
-      );
-      const dbUser = userRes.rows[0];
-      if (!dbUser) {
-        res.status(404).json({ error: 'Akun demo pengguna tidak ditemukan.' });
-        return;
-      }
-
-      const user = mapUserRow(dbUser);
-      const token = createSessionToken(user);
-      setSessionCookie(req, res, token);
-      res.json({ user, token });
-    } catch (error) {
-      console.error('[Auth Demo User]', error instanceof Error ? error.message : error);
-      res.status(500).json({ error: 'Gagal memuat sesi pengguna demo.' });
+      res.status(500).json({ error: 'Gagal mendaftarkan akun baru.' });
     }
   });
 
@@ -379,16 +326,6 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
         res.status(503).json({
           error: 'Neon Database (DATABASE_URL) belum dikonfigurasi.',
           code: 'DB_NOT_CONFIGURED',
-        });
-        return;
-      }
-
-      if (
-        req.authUser!.email.toLowerCase() === 'admin@javera.id' &&
-        process.env.ADMIN_PASSCODE?.trim()
-      ) {
-        res.status(403).json({
-          error: 'Kata sandi admin dikunci melalui ADMIN_PASSCODE pada server Secrets.',
         });
         return;
       }
@@ -411,7 +348,7 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
         return;
       }
 
-      if (!verifyPassword(parsed.data.currentPassword, dbUser.password_hash)) {
+      if (!verifyPassword(parsed.data.currentPassword, dbUser.password_hash || '')) {
         res.status(401).json({ error: 'Kata sandi saat ini tidak sesuai.' });
         return;
       }
@@ -438,12 +375,11 @@ export const createAuthRouter = (deps: AuthRouterDeps) => {
       return;
     }
 
-    // Do not leak account existence or allow unauthenticated password reset without email verification
     res.json({
       ok: true,
       requiresEmailVerification: true,
       message:
-        'Demi keamanan akun, reset kata sandi otomatis via email memerlukan layanan SMTP terverifikasi di server. Jika Anda sudah masuk, gunakan menu Ubah Kata Sandi di halaman Profil, atau daftar menggunakan email aktif baru.',
+        'Demi keamanan akun, pemulihan kata sandi memerlukan verifikasi email resmi. Jika Anda sudah masuk, gunakan menu Ubah Sandi di halaman Profil.',
     });
   });
 
