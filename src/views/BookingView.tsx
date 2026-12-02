@@ -20,7 +20,7 @@ import {
   Users,
   X
 } from 'lucide-react';
-import { HERO_IMAGE, JAKARTA_REGIONS } from '../constants/jakarta';
+import { DAYLIGHT_HERO_IMAGE, JAKARTA_REGIONS } from '../constants/jakarta';
 
 export const BookingView: React.FC = () => {
   const { 
@@ -98,15 +98,15 @@ export const BookingView: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 space-y-8 pb-16">
+    <div className="min-h-screen bg-[#F6FAFD] space-y-8 pb-16">
       {/* ========================================================================= */}
       {/* 1. HERO SECTION (Gradasi Biru-Hijau Lembut + Foto Destinasi Jakarta)       */}
       {/* ========================================================================= */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-blue-700 via-teal-700 to-emerald-700 text-white py-12 sm:py-16 px-4 sm:px-6 lg:px-8">
+      <section className="relative overflow-hidden bg-gradient-to-br from-[#0284C7] via-[#0F766E] to-[#15803D] text-white py-12 sm:py-16 px-4 sm:px-6 lg:px-8">
         {/* Atmospheric ambient lighting & background pattern */}
         <div 
-          className="absolute inset-0 opacity-15 mix-blend-overlay bg-cover bg-center pointer-events-none"
-          style={{ backgroundImage: `url(${HERO_IMAGE})` }}
+          className="absolute inset-0 opacity-20 mix-blend-overlay bg-cover bg-center pointer-events-none"
+          style={{ backgroundImage: `url(${DAYLIGHT_HERO_IMAGE})` }}
         />
         <div className="absolute -top-24 -right-24 w-96 h-96 bg-emerald-400/20 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-24 -left-24 w-96 h-96 bg-blue-400/20 rounded-full blur-3xl pointer-events-none" />

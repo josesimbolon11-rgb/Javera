@@ -26,6 +26,8 @@ interface ToastMessage {
 export type AppPage =
   | 'home'
   | 'explore'
+  | 'journal'
+  | 'journal-detail'
   | 'map'
   | 'about'
   | 'profile'
@@ -35,12 +37,14 @@ export type AppPage =
   | 'my-bookings';
 
 export type AdminTab =
+  | 'overview'
   | 'places'
   | 'categories'
   | 'reviews'
   | 'users'
   | 'notifications'
-  | 'bookings';
+  | 'bookings'
+  | 'settings';
 
 interface AppContextType {
   // Backend connection state
@@ -59,8 +63,10 @@ interface AppContextType {
   // Navigation & View
   currentPage: AppPage;
   selectedPlaceId: string | null;
+  selectedJournalSlug: string | null;
   setCurrentPage: (page: AppPage) => void;
   openPlaceDetail: (placeId: string) => void;
+  openJournalDetail: (slug: string) => void;
 
   // Filters
   filterState: FilterState;
@@ -179,13 +185,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [adminStats, setAdminStats] = useState<AdminStatsResponse['stats'] | null>(null);
 
-  const [currentPage, setCurrentPageState] = useState<AppPage>('home');
+  const parseJournalRouteFromPath = useCallback(
+    (pathname: string): { page: AppPage; slug: string | null } => {
+      const normalized = pathname.replace(/\/+$/, '') || '/';
+      if (normalized === '/journal') {
+        return { page: 'journal', slug: null };
+      }
+      if (normalized.startsWith('/journal/')) {
+        const slug = decodeURIComponent(normalized.slice('/journal/'.length));
+        if (slug) {
+          return { page: 'journal-detail', slug };
+        }
+        return { page: 'journal', slug: null };
+      }
+      return { page: 'home', slug: null };
+    },
+    []
+  );
+
+  const initialRoute =
+    typeof window !== 'undefined'
+      ? parseJournalRouteFromPath(window.location.pathname)
+      : { page: 'home' as AppPage, slug: null };
+
+  const [currentPage, setCurrentPageState] = useState<AppPage>(initialRoute.page);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
+  const [selectedJournalSlug, setSelectedJournalSlug] = useState<string | null>(initialRoute.slug);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [bookingTargetPlace, setBookingTargetPlace] = useState<Place | null>(null);
   const [pendingBookingPlaceId, setPendingBookingPlaceId] = useState<string | null>(null);
   const [pendingPageAfterAuth, setPendingPageAfterAuth] = useState<AppPage | null>(null);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const route = parseJournalRouteFromPath(window.location.pathname);
+      setCurrentPageState(route.page);
+      setSelectedJournalSlug(route.slug);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [parseJournalRouteFromPath]);
+
+  const syncUrlForPage = useCallback((page: AppPage, journalSlug?: string | null) => {
+    if (typeof window === 'undefined') return;
+    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (page === 'journal') {
+      if (currentPath !== '/journal') {
+        window.history.pushState({ page: 'journal' }, '', '/journal');
+      }
+      return;
+    }
+    if (page === 'journal-detail' && journalSlug) {
+      const targetPath = `/journal/${encodeURIComponent(journalSlug)}`;
+      if (currentPath !== targetPath) {
+        window.history.pushState({ page: 'journal-detail', slug: journalSlug }, '', targetPath);
+      }
+      return;
+    }
+    if (currentPath.startsWith('/journal')) {
+      window.history.pushState({ page }, '', '/');
+    }
+  }, []);
 
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
@@ -193,7 +254,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const [isNotificationOpen, setIsNotificationOpen] = useState(false);
-  const [adminActiveTab, setAdminActiveTab] = useState<AdminTab>('places');
+  const [adminActiveTab, setAdminActiveTab] = useState<AdminTab>('overview');
   const [adminPlaceStatusIntent, setAdminPlaceStatusIntent] = useState<
     'all' | 'draft' | 'published' | null
   >(null);
@@ -492,6 +553,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } else {
           showToast('Halaman ini khusus untuk pengelola sistem.', 'warning');
           setCurrentPageState('home');
+          syncUrlForPage('home');
         }
         return;
       }
@@ -504,14 +566,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         return;
       }
+      if (page === 'journal') {
+        setSelectedJournalSlug(null);
+      }
       setCurrentPageState(page);
+      syncUrlForPage(page, page === 'journal-detail' ? selectedJournalSlug : null);
     },
-    [currentUser, openAuthModal, showToast]
+    [currentUser, openAuthModal, selectedJournalSlug, showToast, syncUrlForPage]
+  );
+
+  const openJournalDetail = useCallback(
+    (slug: string) => {
+      setSelectedJournalSlug(slug);
+      setCurrentPageState('journal-detail');
+      syncUrlForPage('journal-detail', slug);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [syncUrlForPage]
   );
 
   const openPlaceDetail = async (placeId: string) => {
     setSelectedPlaceId(placeId);
     setCurrentPageState('detail');
+    syncUrlForPage('detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     if (currentUser && dbReady) {
@@ -531,12 +608,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setCategoryFilter = (categoryId: string) => {
     setFilterState({ ...defaultFilterState, category: categoryId });
     setCurrentPageState('explore');
+    syncUrlForPage('explore');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const setRegionFilter = (region: string) => {
     setFilterState({ ...defaultFilterState, region });
     setCurrentPageState('explore');
+    syncUrlForPage('explore');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1181,8 +1260,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         adminStats,
         currentPage,
         selectedPlaceId,
+        selectedJournalSlug,
         setCurrentPage,
         openPlaceDetail,
+        openJournalDetail,
         filterState,
         setFilterState,
         resetFilters,

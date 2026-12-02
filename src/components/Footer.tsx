@@ -1,85 +1,94 @@
 import React from 'react';
 import { useApp } from '../context/AppContext';
-import { Compass } from 'lucide-react';
+import { JaveraLogo } from './JaveraLogo';
 import { JAKARTA_REGIONS } from '../constants/jakarta';
 
 export const Footer: React.FC = () => {
   const { setCurrentPage, setCategoryFilter, setRegionFilter, categories } = useApp();
 
+  const navigateTop = (
+    page: 'home' | 'explore' | 'journal' | 'map' | 'booking' | 'about' | 'profile'
+  ) => {
+    setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
-    <footer className="bg-white border-t border-slate-200 mt-20 pt-16 pb-12 text-slate-600">
+    <footer className="bg-white border-t border-slate-200/80 mt-20 pt-14 pb-10 text-slate-600">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8 lg:gap-10 pb-12 border-b border-slate-100">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-8 lg:gap-10 pb-10 border-b border-slate-100">
           {/* Brand & Purpose */}
           <div className="lg:col-span-2 space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 via-teal-500 to-blue-600 flex items-center justify-center text-white shadow-sm shadow-teal-500/20">
-                <Compass className="w-4 h-4" />
-              </div>
-              <div className="flex flex-col">
-                <div className="flex items-center gap-1 leading-none">
-                  <span className="text-lg font-black tracking-wider text-slate-900">
-                    JAVERA
-                  </span>
-                  <span className="w-1.5 h-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 self-baseline mt-1" />
-                </div>
-                <span className="text-[9px] font-bold text-teal-700 tracking-[0.16em] uppercase mt-0.5">
-                  Urban Discovery Jakarta
-                </span>
-              </div>
-            </div>
+            <JaveraLogo showTagline size="md" />
             <p className="text-xs text-slate-600 leading-relaxed max-w-sm">
-              JAVERA adalah platform direktori ruang publik dan fasilitas kota modern untuk membantu pelajar, mahasiswa, warga umum, dan pendatang menemukan taman, perpustakaan, tempat belajar, dan gelanggang olahraga di seluruh penjuru Jakarta.
+              Platform eksplorasi ruang publik, wisata budaya, kuliner, taman kota, dan destinasi belajar terbaik di DKI Jakarta lengkap dengan peta interaktif dan layanan reservasi.
             </p>
-            <div className="text-xs text-slate-500 pt-1">
-              Data dikurasi dengan koordinat nyata, panduan transportasi umum (MRT, KRL, Transjakarta), dan jam operasional aktual.
+            <div className="text-xs text-slate-500">
+              Terintegrasi dengan panduan transportasi umum MRT, KRL Commuter Line, dan Transjakarta.
             </div>
           </div>
 
           {/* Navigasi Utama */}
           <div>
-            <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wider mb-3">
+            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3.5">
               Navigasi
             </h4>
-            <ul className="space-y-2 text-xs">
+            <ul className="space-y-2.5 text-xs">
               <li>
-                <button 
-                  onClick={() => setCurrentPage('home')}
-                  className="hover:text-blue-600 transition-colors"
+                <button
+                  type="button"
+                  onClick={() => navigateTop('home')}
+                  className="hover:text-[#0F766E] transition-colors cursor-pointer"
                 >
-                  Beranda Utama
+                  Beranda
                 </button>
               </li>
               <li>
-                <button 
-                  onClick={() => setCurrentPage('explore')}
-                  className="hover:text-blue-600 transition-colors"
+                <button
+                  type="button"
+                  onClick={() => navigateTop('explore')}
+                  className="hover:text-[#0F766E] transition-colors cursor-pointer"
                 >
-                  Jelajahi Direktori
+                  Destinasi Jakarta
                 </button>
               </li>
               <li>
-                <button 
-                  onClick={() => setCurrentPage('map')}
-                  className="hover:text-blue-600 transition-colors"
+                <a
+                  href="/journal"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigateTop('journal');
+                  }}
+                  className="hover:text-[#0F766E] transition-colors cursor-pointer"
                 >
-                  Peta Interaktif Jakarta
+                  Javera Journal
+                </a>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => navigateTop('map')}
+                  className="hover:text-[#0F766E] transition-colors cursor-pointer"
+                >
+                  Peta Interaktif
                 </button>
               </li>
               <li>
-                <button 
-                  onClick={() => setCurrentPage('about')}
-                  className="hover:text-blue-600 transition-colors"
+                <button
+                  type="button"
+                  onClick={() => navigateTop('booking')}
+                  className="hover:text-[#0F766E] transition-colors cursor-pointer"
                 >
-                  Tentang Platform
+                  Reservasi Kunjungan
                 </button>
               </li>
               <li>
-                <button 
-                  onClick={() => setCurrentPage('profile')}
-                  className="hover:text-blue-600 transition-colors"
+                <button
+                  type="button"
+                  onClick={() => navigateTop('about')}
+                  className="hover:text-[#0F766E] transition-colors cursor-pointer"
                 >
-                  Tempat Favorit & Profil
+                  Tentang Javera
                 </button>
               </li>
             </ul>
@@ -87,15 +96,16 @@ export const Footer: React.FC = () => {
 
           {/* Kategori Populer */}
           <div>
-            <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wider mb-3">
+            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3.5">
               Kategori
             </h4>
-            <ul className="space-y-2 text-xs">
-              {categories.map((cat) => (
+            <ul className="space-y-2.5 text-xs">
+              {categories.slice(0, 6).map((cat) => (
                 <li key={cat.id}>
                   <button
+                    type="button"
                     onClick={() => setCategoryFilter(cat.id)}
-                    className="hover:text-blue-600 transition-colors text-left"
+                    className="hover:text-[#0F766E] transition-colors text-left cursor-pointer"
                   >
                     {cat.name}
                   </button>
@@ -106,15 +116,16 @@ export const Footer: React.FC = () => {
 
           {/* Wilayah Jakarta */}
           <div>
-            <h4 className="text-xs font-semibold text-slate-900 uppercase tracking-wider mb-3">
-              Wilayah Kota
+            <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider mb-3.5">
+              Wilayah Jakarta
             </h4>
-            <ul className="space-y-2 text-xs">
-              {JAKARTA_REGIONS.filter(r => r !== 'Semua Wilayah').map((region) => (
+            <ul className="space-y-2.5 text-xs">
+              {JAKARTA_REGIONS.filter((r) => r !== 'Semua Wilayah').map((region) => (
                 <li key={region}>
                   <button
+                    type="button"
                     onClick={() => setRegionFilter(region)}
-                    className="hover:text-blue-600 transition-colors text-left"
+                    className="hover:text-[#0F766E] transition-colors text-left cursor-pointer"
                   >
                     {region}
                   </button>
@@ -125,14 +136,14 @@ export const Footer: React.FC = () => {
         </div>
 
         {/* Bottom bar */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+        <div className="pt-7 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div>
-            © {new Date().getFullYear()} JAVERA. Direktori Fasilitas Publik & Ruang Komunitas Ibu Kota.
+            © {new Date().getFullYear()} Javera. Explore Jakarta, Explore More.
           </div>
-          <div className="flex items-center gap-6">
-            <span>Didesain dengan nuansa Jakarta modern</span>
+          <div className="flex items-center gap-4 text-slate-400">
+            <span>5 Wilayah DKI Jakarta</span>
             <span aria-hidden="true">•</span>
-            <span>Leaflet & OpenStreetMap</span>
+            <span>Data Real-Time &amp; Terkurasi</span>
           </div>
         </div>
       </div>

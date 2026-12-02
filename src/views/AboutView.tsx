@@ -20,10 +20,10 @@ export const AboutView: React.FC = () => {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-16">
       {/* Header Banner */}
       <div className="max-w-3xl space-y-4">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-100/70 border border-blue-200 text-blue-800 text-xs font-semibold">
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#0F766E] text-xs font-semibold">
           <span>Tentang JAVERA</span>
         </div>
-        <h1 className="text-3xl sm:text-4xl font-extrabold text-slate-900 tracking-tight leading-tight">
+        <h1 className="text-3xl sm:text-4xl font-extrabold text-[#0B2545] tracking-tight leading-tight">
           Menghubungkan Masyarakat dengan Ruang Publik Terbaik di Ibu Kota
         </h1>
         <p className="text-sm text-slate-600 leading-relaxed">
@@ -31,13 +31,13 @@ export const AboutView: React.FC = () => {
         </p>
       </div>
 
-      {/* 3 Core Pillars */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+      {/* 6 Core Pillars of JAVERA */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
+        <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md hover:border-sky-200 transition-all space-y-3">
+          <div className="w-10 h-10 rounded-xl bg-sky-50 text-[#0284C7] flex items-center justify-center font-bold tabular-nums">
             01
           </div>
-          <h3 className="text-base font-bold text-slate-900">
+          <h3 className="text-base font-bold text-[#0B2545]">
             Aksesibilitas & Inklusivitas
           </h3>
           <p className="text-xs text-slate-600 leading-relaxed">
@@ -45,11 +45,11 @@ export const AboutView: React.FC = () => {
           </p>
         </div>
 
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
+        <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md hover:border-emerald-200 transition-all space-y-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#15803D] flex items-center justify-center font-bold tabular-nums">
             02
           </div>
-          <h3 className="text-base font-bold text-slate-900">
+          <h3 className="text-base font-bold text-[#0B2545]">
             Konektivitas Transportasi Massal
           </h3>
           <p className="text-xs text-slate-600 leading-relaxed">
@@ -57,15 +57,51 @@ export const AboutView: React.FC = () => {
           </p>
         </div>
 
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold">
+        <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md hover:border-indigo-200 transition-all space-y-3">
+          <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-bold tabular-nums">
             03
           </div>
-          <h3 className="text-base font-bold text-slate-900">
+          <h3 className="text-base font-bold text-[#0B2545]">
             Dukungan Pelajar & Kreator
           </h3>
           <p className="text-xs text-slate-600 leading-relaxed">
             Membantu mahasiswa dan pekerja lepas menemukan alternatif tempat belajar yang tenang, dilengkapi stopkontak dan internet stabil tanpa tekanan pengeluaran biaya konsumsi harian.
+          </p>
+        </div>
+
+        <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md hover:border-teal-200 transition-all space-y-3">
+          <div className="w-10 h-10 rounded-xl bg-teal-50 text-[#0F766E] flex items-center justify-center font-bold tabular-nums">
+            04
+          </div>
+          <h3 className="text-base font-bold text-[#0B2545]">
+            Reservasi & E-Tiket Praktis
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Rencanakan jadwal kunjungan ke ruang publik dan destinasi pilihan di Jakarta secara langsung melalui sistem reservasi terintegrasi lengkap dengan e-tiket digital dan pemantauan status.
+          </p>
+        </div>
+
+        <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md hover:border-sky-200 transition-all space-y-3">
+          <div className="w-10 h-10 rounded-xl bg-sky-50 text-[#0284C7] flex items-center justify-center font-bold tabular-nums">
+            05
+          </div>
+          <h3 className="text-base font-bold text-[#0B2545]">
+            Peta Interaktif 5 Wilayah Jakarta
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Telusuri sebaran taman kota, museum, sentra kuliner, pusat perbelanjaan, hingga ruang kreatif dari Jakarta Pusat hingga Jakarta Utara secara presisi lewat tampilan peta interaktif.
+          </p>
+        </div>
+
+        <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md hover:border-emerald-200 transition-all space-y-3">
+          <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#15803D] flex items-center justify-center font-bold tabular-nums">
+            06
+          </div>
+          <h3 className="text-base font-bold text-[#0B2545]">
+            Ulasan Warga & Kurasi Terpercaya
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Dilengkapi rating, ulasan autentik dari sesama pengunjung, daftar favorit pribadi, serta rekomendasi destinasi populer untuk membantumu memilih tempat terbaik setiap hari.
           </p>
         </div>
       </div>
@@ -145,7 +181,7 @@ export const AboutView: React.FC = () => {
               <span>Bagaimana cara menambahkan tempat baru yang belum terdaftar?</span>
             </h4>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Kamu dapat masuk ke Admin Mode demo di pojok kanan atas untuk mencoba fitur "Tambah Tempat Baru", atau mengirimkan masukan kepada tim kurator JAVERA.
+              Tim kurator dan pengelola JAVERA secara berkala memperbarui direktori tempat baru. Pengelola resmi dapat menambahkan tempat melalui Panel Admin setelah verifikasi.
             </p>
           </div>
 
@@ -175,7 +211,7 @@ export const AboutView: React.FC = () => {
       <div className="text-center py-6">
         <button
           onClick={() => setCurrentPage('explore')}
-          className="px-8 py-3.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-lg shadow-blue-500/20 transition-colors inline-flex items-center gap-2"
+          className="px-8 py-3.5 bg-[#15803D] hover:bg-[#166534] text-white font-bold text-xs rounded-xl shadow-sm transition-colors inline-flex items-center gap-2 cursor-pointer"
         >
           <span>Mulai Menjelajahi Jakarta Sekarang</span>
           <ArrowRight className="w-4 h-4" />

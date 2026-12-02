@@ -299,10 +299,10 @@ export const MyBookingsView: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-              <Ticket className="w-4 h-4 text-emerald-400" />
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0284C7] to-[#15803D] text-white flex items-center justify-center shrink-0 shadow-xs">
+              <Ticket className="w-4 h-4 text-white" />
             </div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-[#0B2545] tracking-tight">
               Booking Saya
             </h1>
           </div>
@@ -314,9 +314,9 @@ export const MyBookingsView: React.FC = () => {
         <button
           type="button"
           onClick={() => openBookingModal()}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-blue-700 text-white text-xs font-bold transition-colors cursor-pointer self-start sm:self-auto whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-xs font-bold transition-colors cursor-pointer self-start sm:self-auto whitespace-nowrap shrink-0 shadow-xs"
         >
-          <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+          <Sparkles className="w-3.5 h-3.5 text-emerald-200" />
           <span>Isi Formulir Booking Baru</span>
         </button>
       </div>
@@ -405,7 +405,7 @@ export const MyBookingsView: React.FC = () => {
           <button
             type="button"
             onClick={() => setCurrentPage('booking')}
-            className="px-4 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-blue-700 rounded-xl transition-colors cursor-pointer"
+            className="px-4 py-2 text-xs font-bold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl transition-colors cursor-pointer"
           >
             Jelajahi Tempat & Booking
           </button>

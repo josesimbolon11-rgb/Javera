@@ -104,7 +104,7 @@ export const ProfileView: React.FC = () => {
       {/* User Information Card */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-5 md:gap-6">
         <div className="flex items-center gap-3.5 sm:gap-4 w-full md:w-auto">
-          <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center text-xl sm:text-2xl font-bold shadow-md shrink-0">
+          <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-tr from-[#0284C7] to-[#15803D] text-white flex items-center justify-center text-xl sm:text-2xl font-bold shadow-md shrink-0">
             {currentUser.name.charAt(0)}
           </div>
           <div className="min-w-0 flex-1">
@@ -303,7 +303,6 @@ export const ProfileView: React.FC = () => {
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2">
-                <MessageSquare className="w-8 h-8 text-slate-300 mx-auto" />
                 <Heart className="w-8 h-8 text-slate-300 mx-auto" />
                 <p className="text-sm font-semibold text-slate-700">Belum ada tempat favorit</p>
                 <p className="text-xs text-slate-500 max-w-xs mx-auto">
@@ -331,7 +330,6 @@ export const ProfileView: React.FC = () => {
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2">
-                <MessageSquare className="w-8 h-8 text-slate-300 mx-auto" />
                 <History className="w-8 h-8 text-slate-300 mx-auto" />
                 <p className="text-sm font-semibold text-slate-700">Belum ada riwayat tempat</p>
                 <p className="text-xs text-slate-500">

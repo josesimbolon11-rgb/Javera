@@ -1,7 +1,7 @@
 import React from 'react';
 import { Place } from '../../types';
 import { PlaceCard } from '../PlaceCard';
-import { Star, Award, ArrowRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 
 interface JakartaPicksProps {
@@ -10,30 +10,30 @@ interface JakartaPicksProps {
 
 export const JakartaPicks: React.FC<JakartaPicksProps> = ({ places }) => {
   const { setCurrentPage } = useApp();
-  const topPicks = places.filter(p => p.rating >= 4.7).slice(0, 4);
+  const topPicks = places.filter((p) => p.rating >= 4.7).slice(0, 4);
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center justify-between">
+    <section className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 text-emerald-600 text-xs font-bold uppercase tracking-wider mb-1">
-            <Award className="w-4 h-4 text-emerald-500" />
-            <span>Jakarta Curated Picks</span>
-          </div>
-          <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+          <span className="text-xs font-bold text-[#0284C7] uppercase tracking-wider">
+            Pilihan Favorit
+          </span>
+          <h2 className="text-2xl sm:text-[28px] font-extrabold text-[#0B2545] tracking-tight mt-0.5">
             Destinasi Favorit Warga Jakarta
           </h2>
         </div>
         <button
+          type="button"
           onClick={() => setCurrentPage('explore')}
-          className="text-xs font-bold text-emerald-600 hover:text-emerald-800 flex items-center gap-1 group cursor-pointer"
+          className="text-xs font-bold text-[#0F766E] hover:text-[#15803D] inline-flex items-center gap-1.5 group cursor-pointer self-start sm:self-auto whitespace-nowrap"
         >
           <span>Jelajahi Lebih Banyak</span>
           <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
         {topPicks.map((place) => (
           <PlaceCard key={place.id} place={place} />
         ))}

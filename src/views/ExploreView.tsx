@@ -24,7 +24,8 @@ import {
 import { 
   JAKARTA_REGIONS, 
   FACILITY_LIST, 
-  HERO_IMAGE, 
+  DAYLIGHT_HERO_IMAGE, 
+  HERO_IMAGE,
   TEBET_ECO_PARK_IMAGE 
 } from '../constants/jakarta';
 import { GooglePlacesDiscoveryModal } from '../components/GooglePlacesDiscoveryModal';
@@ -269,42 +270,46 @@ export const ExploreView: React.FC = () => {
       {/* ========================================================================= */}
       {/* 1. HERO BANNER EXPLORE JAKARTA                                            */}
       {/* ========================================================================= */}
-      <section className="relative overflow-hidden bg-slate-950 text-white rounded-3xl border border-slate-800 shadow-2xl -mt-2">
-        {/* Background Skyline Image with Crisp Editorial Gradient Overlay */}
-        <div className="absolute inset-0 z-0">
+      <section className="relative overflow-hidden bg-gradient-to-br from-[#F0F9FF] via-[#EBF6FD] to-[#E6F7F0] rounded-3xl border border-sky-200/70 shadow-sm mt-2">
+        {/* Daylight Monas & Jakarta Greenery Backdrop */}
+        <div className="absolute inset-0 z-0 pointer-events-none">
           <img
-            src={HERO_IMAGE}
-            alt="Skyline Jakarta"
-            className="w-full h-full object-cover object-center opacity-40 scale-102 transform duration-1000"
+            src={DAYLIGHT_HERO_IMAGE}
+            alt="Pemandangan Jakarta dan Monas"
+            onError={(e) => {
+              e.currentTarget.src = HERO_IMAGE;
+            }}
+            className="w-full h-full object-cover object-center opacity-45"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-slate-950 via-slate-950/90 to-slate-900/60" />
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-transparent to-black/30" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#F6FAFD]/95 via-[#F6FAFD]/85 to-[#EBF7F4]/45" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#F6FAFD]/85 via-transparent to-transparent" />
         </div>
 
         {/* Hero Content Grid */}
-        <div className="relative z-10 px-6 sm:px-10 lg:px-14 py-12 sm:py-16 lg:py-20">
+        <div className="relative z-10 px-6 sm:px-10 lg:px-14 py-10 sm:py-14 lg:py-16">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
             {/* Left Column: Headlines & Search Bar */}
-            <div className="lg:col-span-7 space-y-6">
+            <div className="lg:col-span-7 space-y-5">
               {/* Concept Tagline */}
-              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-300 text-xs font-semibold backdrop-blur-md">
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span>Explore Jakarta, Your Way.</span>
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/90 border border-emerald-200 text-[#0F766E] text-xs font-bold shadow-2xs">
+                <Sparkles className="w-3.5 h-3.5 text-[#15803D]" />
+                <span>Explore Jakarta, Your Way</span>
               </div>
 
               {/* Main Heading & Subtitle */}
               <div>
-                <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white leading-tight">
-                  Jelajahi Jakarta
+                <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-[#0B2545] leading-tight">
+                  Jelajahi Destinasi{' '}
+                  <span className="text-[#15803D]">Jakarta</span>
                 </h1>
-                <p className="text-sm sm:text-base text-slate-300 mt-2 max-w-xl font-normal leading-relaxed">
-                  Temukan tempat menarik, aktivitas seru, dan pengalaman baru di setiap sudut Jakarta.
+                <p className="text-sm sm:text-base text-slate-600 mt-2.5 max-w-xl font-normal leading-relaxed">
+                  Temukan taman kota, ruang belajar, kuliner, wisata budaya, dan spot rekreasi terbaik di setiap sudut Jakarta.
                 </p>
               </div>
 
               {/* Large Search Bar */}
-              <form onSubmit={handleHeroSearchSubmit} className="pt-2">
-                <div className="bg-white/95 backdrop-blur-md p-2 rounded-2xl shadow-xl border border-white/20 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <form onSubmit={handleHeroSearchSubmit} className="pt-1">
+                <div className="bg-white p-2 rounded-2xl shadow-lg shadow-sky-900/5 border border-slate-200/90 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <div className="relative flex-1 flex items-center pl-3">
                     <Search className="w-5 h-5 text-slate-400 shrink-0" />
                     <input
@@ -312,13 +317,13 @@ export const ExploreView: React.FC = () => {
                       value={filterState.searchQuery}
                       onChange={(e) => setFilterState((prev) => ({ ...prev, searchQuery: e.target.value }))}
                       placeholder="Cari tempat, aktivitas, atau lokasi..."
-                      className="w-full py-2.5 px-3 bg-transparent text-sm text-slate-800 placeholder-slate-400 focus:outline-none font-medium"
+                      className="w-full py-2.5 px-3 bg-transparent text-sm text-[#0B2545] placeholder-slate-400 focus:outline-none font-medium"
                     />
                     {filterState.searchQuery && (
                       <button
                         type="button"
                         onClick={() => setFilterState((prev) => ({ ...prev, searchQuery: '' }))}
-                        className="p-1.5 text-slate-400 hover:text-slate-600 transition-colors"
+                        className="p-1.5 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
                         aria-label="Hapus kata kunci"
                       >
                         <X className="w-4 h-4" />
@@ -328,7 +333,7 @@ export const ExploreView: React.FC = () => {
 
                   <button
                     type="submit"
-                    className="py-3 px-6 bg-blue-600 hover:bg-blue-700 active:scale-98 text-white font-bold text-xs sm:text-sm rounded-xl shadow-md shadow-blue-600/30 transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                    className="py-3 px-6 bg-[#15803D] hover:bg-[#166534] active:scale-98 text-white font-bold text-xs sm:text-sm rounded-xl shadow-sm transition-all flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                   >
                     <span>Mulai Menjelajah</span>
                     <ArrowRight className="w-4 h-4" />
@@ -337,8 +342,8 @@ export const ExploreView: React.FC = () => {
               </form>
 
               {/* Popular keyword tags */}
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 pt-1">
-                <span className="font-semibold text-slate-300">Pencarian Populer:</span>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 pt-1">
+                <span className="font-semibold text-[#0B2545]">Pencarian Populer:</span>
                 {['Tebet Eco Park', 'Perpusnas', 'M Bloc', 'Monas', 'Pos Bloc'].map((tag) => (
                   <button
                     key={tag}
@@ -347,7 +352,7 @@ export const ExploreView: React.FC = () => {
                       setFilterState((prev) => ({ ...prev, searchQuery: tag }));
                       scrollToFilterSection();
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 transition-colors cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-white/90 hover:bg-emerald-50 border border-slate-200/90 hover:border-emerald-300 text-slate-700 hover:text-[#15803D] font-medium transition-colors cursor-pointer"
                   >
                     {tag}
                   </button>
@@ -355,9 +360,9 @@ export const ExploreView: React.FC = () => {
               </div>
             </div>
 
-            {/* Right Column: Visual Showcase (Clean, Integrated & High-End) */}
+            {/* Right Column: Visual Showcase */}
             <div className="lg:col-span-5 hidden lg:block">
-              <div className="relative rounded-3xl overflow-hidden shadow-2xl border border-white/20 bg-slate-900 group">
+              <div className="relative rounded-3xl overflow-hidden shadow-xl shadow-sky-900/10 border border-white bg-white group">
                 <div className="relative aspect-[4/3] w-full overflow-hidden">
                   <img
                     src={TEBET_ECO_PARK_IMAGE}
@@ -367,15 +372,15 @@ export const ExploreView: React.FC = () => {
                     }}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent pointer-events-none" />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#062C2B]/90 via-[#062C2B]/25 to-transparent pointer-events-none" />
                   
-                  {/* Top Badges (Inside the image, neatly aligned) */}
+                  {/* Top Badges */}
                   <div className="absolute top-4 left-4 flex items-center gap-2">
-                    <span className="text-[11px] font-bold text-amber-300 bg-slate-950/80 px-3 py-1.5 rounded-xl backdrop-blur-md border border-white/10 flex items-center gap-1.5 shadow-sm">
-                      <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                    <span className="text-[11px] font-bold text-[#0B2545] bg-white/95 px-3 py-1 rounded-full shadow-xs flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-[#15803D]" />
                       <span>Ruang Publik Ikonik</span>
                     </span>
-                    <span className="text-[11px] font-semibold text-white bg-blue-600/85 px-2.5 py-1.5 rounded-xl backdrop-blur-md border border-white/10">
+                    <span className="text-[11px] font-semibold text-white bg-[#0284C7]/90 px-2.5 py-1 rounded-full backdrop-blur-xs">
                       Jakarta Selatan
                     </span>
                   </div>
@@ -385,16 +390,16 @@ export const ExploreView: React.FC = () => {
                     <h3 className="text-xl font-bold text-white tracking-tight">
                       Tebet Eco Park
                     </h3>
-                    <p className="text-xs text-slate-300 mt-1 line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-slate-100/90 mt-1 line-clamp-2 leading-relaxed">
                       Kawasan hijau 7,3 hektar dengan jembatan melengkung oranye (Infinity Link Bridge) peraih penghargaan arsitektur dunia.
                     </p>
-                    <div className="mt-3 pt-2.5 border-t border-white/10 flex items-center justify-between text-xs text-slate-300">
+                    <div className="mt-3 pt-2.5 border-t border-white/15 flex items-center justify-between text-xs text-slate-100">
                       <div className="flex items-center gap-1.5">
                         <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                        <span className="text-amber-300 font-bold">4.8</span>
-                        <span className="text-slate-400">(540+ ulasan)</span>
+                        <span className="text-amber-300 font-bold tabular-nums">4.8</span>
+                        <span className="text-slate-200 tabular-nums">(540+ ulasan)</span>
                       </div>
-                      <span className="text-emerald-400 font-medium">Buka Hari Ini (06:00 - 18:00)</span>
+                      <span className="text-emerald-300 font-semibold">Buka 06:00 - 18:00</span>
                     </div>
                   </div>
                 </div>

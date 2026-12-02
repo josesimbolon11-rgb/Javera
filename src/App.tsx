@@ -23,10 +23,13 @@ import { AdminView } from './views/AdminView';
 import { AboutView } from './views/AboutView';
 import { BookingView } from './views/BookingView';
 import { MyBookingsView } from './views/MyBookingsView';
+import { JournalView } from './views/JournalView';
+import { JournalDetailView } from './views/JournalDetailView';
 import { BookingModal } from './components/BookingModal';
+import { JOURNAL_ARTICLES } from './data/journalData';
 
 const MainContent: React.FC = () => {
-  const { currentPage, currentUser, dbReady, dbError, isLoading } = useApp();
+  const { currentPage, selectedJournalSlug, currentUser, dbReady, dbError, isLoading } = useApp();
   const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -42,13 +45,20 @@ const MainContent: React.FC = () => {
       document.title = 'Booking Tempat  —  JAVERA Explore Jakarta';
     } else if (currentPage === 'my-bookings') {
       document.title = 'Booking Saya  —  JAVERA Explore Jakarta';
+    } else if (currentPage === 'journal') {
+      document.title = 'JAVERA Journal — Stories of Jakarta';
+    } else if (currentPage === 'journal-detail') {
+      const matched = JOURNAL_ARTICLES.find((a) => a.slug === selectedJournalSlug);
+      document.title = matched
+        ? `${matched.title} — JAVERA Journal`
+        : 'JAVERA Journal — Stories of Jakarta';
     } else {
       document.title = 'JAVERA  —  Direktori Ruang Publik & Fasilitas Kota';
     }
-  }, [currentPage]);
+  }, [currentPage, selectedJournalSlug]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50">
+    <div className="min-h-screen flex flex-col bg-[#F6FAFD] text-slate-900">
       {/* Google Maps Quota Banner */}
       {quotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
@@ -74,20 +84,29 @@ const MainContent: React.FC = () => {
         </div>
       )}
 
-      <Navbar 
-        mobileMenuOpen={mobileMenuOpen} 
-        setMobileMenuOpen={setMobileMenuOpen}
-      />
+      {!(currentPage === 'admin' && currentUser?.role === 'admin') && (
+        <Navbar
+          mobileMenuOpen={mobileMenuOpen}
+          setMobileMenuOpen={setMobileMenuOpen}
+        />
+      )}
 
       <main className="flex-1 pb-16 md:pb-0">
         {isLoading ? (
-          <div className="max-w-7xl mx-auto px-4 py-20 text-center text-sm font-medium text-slate-500">
-            Memuat data direktori JAVERA dari database...
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-6">
+            <div className="h-64 rounded-3xl bg-gradient-to-r from-sky-100/80 via-white to-emerald-100/60 border border-sky-100 animate-pulse" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="h-64 rounded-2xl bg-white border border-slate-200/70 animate-pulse" />
+              ))}
+            </div>
           </div>
         ) : (
           <>
             {currentPage === 'home' && <HomeView />}
             {currentPage === 'explore' && <ExploreView />}
+            {currentPage === 'journal' && <JournalView />}
+            {currentPage === 'journal-detail' && <JournalDetailView />}
             {currentPage === 'map' && <MapViewPage />}
             {currentPage === 'booking' && <BookingView />}
             {currentPage === 'my-bookings' && <MyBookingsView />}
@@ -100,11 +119,13 @@ const MainContent: React.FC = () => {
         )}
       </main>
 
-      <Footer />
-      <MobileBottomNav 
-        onOpenMenu={() => setMobileMenuOpen(true)} 
-        isMenuOpen={mobileMenuOpen} 
-      />
+      {!(currentPage === 'admin' && currentUser?.role === 'admin') && <Footer />}
+      {!(currentPage === 'admin' && currentUser?.role === 'admin') && (
+        <MobileBottomNav
+          onOpenMenu={() => setMobileMenuOpen(true)}
+          isMenuOpen={mobileMenuOpen}
+        />
+      )}
       <BookingModal />
       <AuthModal />
       <AdminNotificationModal />

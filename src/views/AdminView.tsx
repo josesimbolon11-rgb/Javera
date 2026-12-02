@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { Place, CategoryInfo, CategoryId, JakartaRegion, BookingRecord, BookingStatus } from '../types';
 import { AdminRevenueCryptoChart } from '../components/AdminRevenueCryptoChart';
+import { JaveraLogo } from '../components/JaveraLogo';
 import { 
   ShieldCheck, 
   Plus, 
@@ -46,7 +47,13 @@ import {
   Clock3,
   AlertCircle,
   RefreshCw,
-  User
+  User,
+  LayoutDashboard,
+  Settings,
+  LogOut,
+  Menu,
+  Home,
+  TrendingUp
 } from 'lucide-react';
 import { 
   JAKARTA_REGIONS, 
@@ -214,7 +221,11 @@ export const AdminView: React.FC = () => {
     updateBookingStatus,
     cancelBooking,
     setCurrentPage: navigatePage,
+    logoutUser,
   } = useApp();
+
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [hoveredChartIdx, setHoveredChartIdx] = useState<number | null>(null);
 
   // Booking Management States
   const [bookingSearchQuery, setBookingSearchQuery] = useState('');
@@ -715,337 +726,702 @@ export const AdminView: React.FC = () => {
     }).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }, [bookings, bookingStatusFilter, bookingRegionFilter, bookingCategoryFilter, bookingDateFilter, bookingSearchQuery]);
 
+  // 12-Month Booking Trend computed directly from live bookings data
+  const monthlyBookingSeries = useMemo(() => {
+    const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const counts = new Array(12).fill(0);
+
+    bookings.forEach((b) => {
+      const rawDate = b.visitDate || b.createdAt;
+      const d = rawDate ? new Date(rawDate) : null;
+      if (d && !Number.isNaN(d.getTime())) {
+        counts[d.getMonth()] += 1;
+      }
+    });
+
+    const maxCount = Math.max(4, ...counts);
+    return monthLabels.map((label, idx) => ({
+      label,
+      count: counts[idx],
+      ratio: counts[idx] / maxCount,
+    }));
+  }, [bookings]);
+
+  const popularDestinations = useMemo(() => {
+    return [...places]
+      .sort((a, b) => (b.reviewCount || 0) - (a.reviewCount || 0) || (b.rating || 0) - (a.rating || 0))
+      .slice(0, 5);
+  }, [places]);
+
+  const recentOverviewBookings = useMemo(() => {
+    return [...bookings]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(0, 4);
+  }, [bookings]);
+
+  // Smooth cubic spline builder for SVG chart
+  const chartGeometry = useMemo(() => {
+    const width = 560;
+    const height = 190;
+    const padX = 20;
+    const padTop = 18;
+    const padBottom = 20;
+    const plotW = width - padX * 2;
+    const plotH = height - padTop - padBottom;
+
+    const points = monthlyBookingSeries.map((item, idx) => {
+      const x = padX + (idx / Math.max(1, monthlyBookingSeries.length - 1)) * plotW;
+      const y = padTop + plotH - item.ratio * plotH;
+      return { x, y, ...item };
+    });
+
+    if (points.length === 0) {
+      return { width, height, padBottom, points, linePath: '', areaPath: '' };
+    }
+
+    let linePath = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+    for (let i = 0; i < points.length - 1; i++) {
+      const p0 = points[i];
+      const p1 = points[i + 1];
+      const cpX = ((p0.x + p1.x) / 2).toFixed(1);
+      linePath += ` C ${cpX} ${p0.y.toFixed(1)}, ${cpX} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    }
+
+    const baseY = (height - padBottom).toFixed(1);
+    const areaPath = `${linePath} L ${points[points.length - 1].x.toFixed(1)} ${baseY} L ${points[0].x.toFixed(1)} ${baseY} Z`;
+
+    return { width, height, padBottom, points, linePath, areaPath };
+  }, [monthlyBookingSeries]);
 
   if (currentUser?.role !== 'admin') {
     return null;
   }
 
+  const sidebarNavItems = [
+    {
+      id: 'overview' as const,
+      label: 'Dashboard',
+      icon: LayoutDashboard,
+      badge: null,
+    },
+    {
+      id: 'places' as const,
+      label: 'Kelola Tempat',
+      icon: MapPin,
+      badge: String(places.length),
+    },
+    {
+      id: 'bookings' as const,
+      label: 'Kelola Booking',
+      icon: Ticket,
+      badge: bookingStats.belumDibooking > 0 ? `${bookingStats.belumDibooking} baru` : String(bookings.length),
+      badgeHighlight: bookingStats.belumDibooking > 0,
+    },
+    {
+      id: 'categories' as const,
+      label: 'Kelola Kategori',
+      icon: Layers,
+      badge: String(categories.length),
+    },
+    {
+      id: 'reviews' as const,
+      label: 'Moderasi Review',
+      icon: MessageSquare,
+      badge: String(reviews.length),
+    },
+    {
+      id: 'users' as const,
+      label: 'Pengguna',
+      icon: Users,
+      badge: String(users.length),
+    },
+    {
+      id: 'notifications' as const,
+      label: 'Notifikasi',
+      icon: Bell,
+      badge: unreadNotificationsCount > 0 ? String(unreadNotificationsCount) : null,
+      badgeHighlight: unreadNotificationsCount > 0,
+    },
+    {
+      id: 'settings' as const,
+      label: 'Pengaturan',
+      icon: Settings,
+      badge: null,
+    },
+  ];
+
+  const handleSidebarSelect = (tabId: typeof sidebarNavItems[number]['id']) => {
+    setActiveAdminTab(tabId);
+    if (tabId === 'places') {
+      setPlaceNavLevel('categories');
+    }
+    setMobileSidebarOpen(false);
+  };
+
   return (
-    <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-      {/* Executive Workspace Header */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 px-5 sm:px-6 py-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-5 h-5 text-emerald-400" />
+    <div className="min-h-screen bg-[#F6FAFD] flex flex-col lg:flex-row">
+      {/* Mobile Top Bar for Admin Workspace */}
+      <div className="lg:hidden sticky top-0 z-40 bg-[#062C2B] text-white px-4 py-3 flex items-center justify-between border-b border-white/10">
+        <button
+          type="button"
+          onClick={() => handleSidebarSelect('overview')}
+          className="cursor-pointer"
+        >
+          <JaveraLogo variant="light" size="sm" />
+        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsNotificationOpen(true)}
+            className="relative p-2 rounded-xl bg-white/10 hover:bg-white/15 text-emerald-100 cursor-pointer"
+            aria-label="Notifikasi"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadNotificationsCount > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen((v) => !v)}
+            className="p-2 rounded-xl bg-white/10 hover:bg-white/15 text-white cursor-pointer"
+            aria-label="Menu Admin"
+          >
+            {mobileSidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Sidebar Backdrop */}
+      {mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs lg:hidden"
+          onClick={() => setMobileSidebarOpen(false)}
+        />
+      )}
+
+      {/* Left Dark Emerald-Teal Admin Sidebar */}
+      <aside
+        className={`${
+          mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        } fixed lg:sticky top-0 left-0 z-50 lg:z-30 w-64 h-screen bg-gradient-to-b from-[#062C2B] via-[#073332] to-[#0A3D3A] text-white flex flex-col justify-between transition-transform duration-200 ease-out shrink-0 shadow-xl lg:shadow-none`}
+      >
+        <div className="flex flex-col min-h-0 flex-1">
+          {/* Sidebar Brand Header */}
+          <div className="px-5 pt-6 pb-5 border-b border-white/10 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => handleSidebarSelect('overview')}
+              className="text-left cursor-pointer"
+            >
+              <JaveraLogo variant="light" size="md" showTagline />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(false)}
+              className="lg:hidden p-1.5 rounded-lg text-emerald-200 hover:bg-white/10 cursor-pointer"
+              aria-label="Tutup Menu"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight truncate">
-              Admin Control Panel JAVERA
-            </h1>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-0.5">
-              <span>Direktori Publik DKI Jakarta</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono font-semibold text-slate-700">{currentUser.email}</span>
-              <span aria-hidden="true">·</span>
-              <span>Pengelola Sistem</span>
-            </div>
-          </div>
+
+          {/* Primary Menu Links */}
+          <nav className="px-3.5 py-5 space-y-1 overflow-y-auto flex-1">
+            {sidebarNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeAdminTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSidebarSelect(item.id)}
+                  className={`w-full px-3.5 py-2.5 rounded-xl text-[13px] transition-all flex items-center justify-between gap-2.5 cursor-pointer ${
+                    isActive
+                      ? 'bg-gradient-to-r from-[#15803D] to-[#0F766E] text-white font-semibold shadow-sm'
+                      : 'text-emerald-100/80 hover:text-white hover:bg-white/10 font-medium'
+                  }`}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-emerald-300/80'}`} />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge && (
+                    <span
+                      className={`text-[10px] font-mono tabular-nums font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                        item.badgeHighlight
+                          ? 'bg-amber-400 text-amber-950'
+                          : isActive
+                          ? 'bg-white/20 text-white'
+                          : 'bg-white/10 text-emerald-100/90'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Clean Single-Row Action Strip */}
-        <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap shrink-0">
+        {/* Bottom Sidebar Actions */}
+        <div className="p-3.5 border-t border-white/10 space-y-1">
           <button
             type="button"
             onClick={() => navigatePage('home')}
-            className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            title="Kembali ke Beranda Publik"
+            className="w-full px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-emerald-100/85 hover:text-white hover:bg-white/10 transition-colors flex items-center gap-3 cursor-pointer"
           >
-            <User className="w-3.5 h-3.5 text-blue-600" />
+            <Home className="w-4 h-4 text-emerald-300" />
             <span>Beranda Publik</span>
           </button>
-
           <button
             type="button"
-            onClick={resetAllDataToDefault}
-            className="px-3.5 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200/80 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            title="Kembalikan semua data ke sampel awal"
+            onClick={() => {
+              logoutUser();
+              navigatePage('home');
+            }}
+            className="w-full px-3.5 py-2.5 rounded-xl text-[13px] font-medium text-rose-200/90 hover:text-white hover:bg-rose-500/20 transition-colors flex items-center gap-3 cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Sampel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openAddPlaceModal()}
-            className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Tambah Tempat</span>
+            <LogOut className="w-4 h-4 text-rose-300" />
+            <span>Logout</span>
           </button>
         </div>
-      </div>
+      </aside>
 
-      {/* Top Overview KPI Strip - Single-Elevation Interactive Metrics */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <button
-          type="button"
-          onClick={() => {
-            setActiveAdminTab('places');
-            setPlaceNavLevel('categories');
-          }}
-          className="text-left bg-white p-5 rounded-2xl border border-slate-200/90 hover:border-blue-300 transition-colors cursor-pointer group"
-        >
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Total Tempat Publik</span>
-            <MapPin className="w-4 h-4 text-blue-600" />
-          </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2.5 font-mono tabular-nums tracking-tight group-hover:text-blue-700 transition-colors">
-            {adminStats?.totalPlaces ?? places.length}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
-            <span>5 wilayah DKI Jakarta</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-semibold text-emerald-700 tabular-nums">{reservablePlacesCount} siap booking</span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveAdminTab('bookings')}
-          className="text-left bg-white p-5 rounded-2xl border border-slate-200/90 hover:border-emerald-300 transition-colors cursor-pointer group"
-        >
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Reservasi & Antrean</span>
-            <Ticket className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2.5 font-mono tabular-nums tracking-tight group-hover:text-emerald-700 transition-colors">
-            {adminStats?.totalBookings ?? bookings.length}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5 flex-wrap">
-            <span className="font-semibold text-amber-700 tabular-nums">{adminStats?.pendingBookings ?? bookingStats.belumDibooking} menunggu</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-semibold text-emerald-700 tabular-nums">{adminStats?.approvedBookings ?? bookingStats.sudahDibooking} disetujui</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-semibold text-rose-700 tabular-nums">{adminStats?.rejectedBookings ?? bookingStats.ditolakDibatalkan} ditolak</span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveAdminTab('reviews')}
-          className="text-left bg-white p-5 rounded-2xl border border-slate-200/90 hover:border-amber-300 transition-colors cursor-pointer group"
-        >
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Ulasan & Rating</span>
-            <Star className="w-4 h-4 text-amber-500" />
-          </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2.5 font-mono tabular-nums tracking-tight group-hover:text-amber-700 transition-colors">
-            {adminStats?.totalReviews ?? reviews.length}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
-            <span>Rata-rata kota</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-semibold text-slate-700 font-mono tabular-nums">{averageRating} / 5.0</span>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveAdminTab('users')}
-          className="text-left bg-white p-5 rounded-2xl border border-slate-200/90 hover:border-slate-300 transition-colors cursor-pointer group"
-        >
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
-            <span>Pengguna & Notifikasi</span>
-            <Bell className="w-4 h-4 text-slate-600" />
-          </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2.5 font-mono tabular-nums tracking-tight">
-            {adminStats?.totalUsers ?? users.length}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">
-            <span>{adminStats?.totalCategories ?? dynamicCategoriesMeta.length} kategori aktif</span>
-            <span aria-hidden="true">·</span>
-            <span className={`font-semibold tabular-nums ${unreadNotificationsCount > 0 ? 'text-blue-700' : 'text-slate-500'}`}>
-              {unreadNotificationsCount} belum dibaca
-            </span>
-          </div>
-        </button>
-      </div>
-
-      {/* Main 2-Column Workspace Shell: Left Navigation Rail + Right Main Viewport */}
-      <div className="grid grid-cols-1 lg:grid-cols-[248px_1fr] gap-6 items-start">
-        {/* Left Navigation Rail */}
-        <aside className="bg-white rounded-2xl border border-slate-200/90 p-3 lg:sticky lg:top-20 space-y-4">
-          <div className="px-2.5 pt-1 pb-2.5 border-b border-slate-100">
-            <span className="text-[11px] font-bold text-slate-400 tracking-wide block">
-              Menu Pengelolaan
-            </span>
-            <span className="text-xs font-bold text-slate-900 font-mono block mt-0.5 truncate">
-              {currentUser.email}
-            </span>
+      {/* Main Content Workspace */}
+      <div className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+        {/* Top Workspace Header */}
+        <header className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs px-5 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-[#0B2545] tracking-tight truncate">
+              Selamat Datang, Admin!
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5 truncate">
+              Kelola dan pantau data Javera dengan mudah.
+            </p>
           </div>
 
-          <nav className="flex lg:flex-col gap-1 overflow-x-auto no-scrollbar pb-1 lg:pb-0">
+          <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setActiveAdminTab('places');
-                setPlaceNavLevel('categories');
-              }}
-              className={`px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-between gap-2.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeAdminTab === 'places'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
+              onClick={() => openAddPlaceModal()}
+              className="px-4 py-2 text-xs font-bold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
             >
-              <span className="flex items-center gap-2">
-                <MapPin className={`w-4 h-4 ${activeAdminTab === 'places' ? 'text-blue-400' : 'text-slate-400'}`} />
-                <span>Kelola Tempat</span>
-              </span>
-              <span className={`text-[11px] font-mono tabular-nums font-bold ${activeAdminTab === 'places' ? 'text-slate-300' : 'text-slate-400'}`}>
-                {places.length}
-              </span>
+              <Plus className="w-4 h-4" />
+              <span>Tambah Tempat</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveAdminTab('bookings')}
-              className={`px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-between gap-2.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeAdminTab === 'bookings'
-                  ? 'bg-emerald-700 text-white'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
+              onClick={() => setIsNotificationOpen(true)}
+              className="relative p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 transition-colors cursor-pointer hidden lg:inline-flex"
+              aria-label="Notifikasi Admin"
+              title="Pusat Notifikasi"
             >
-              <span className="flex items-center gap-2">
-                <Ticket className={`w-4 h-4 ${activeAdminTab === 'bookings' ? 'text-emerald-200' : 'text-emerald-600'}`} />
-                <span>Kelola Booking</span>
-              </span>
-              <span className="flex items-center gap-1.5 font-mono tabular-nums text-[11px] font-bold">
-                {bookingStats.belumDibooking > 0 && (
-                  <span className={`px-1.5 py-0.5 rounded-md text-[10px] ${
-                    activeAdminTab === 'bookings' ? 'bg-amber-400 text-amber-950' : 'bg-amber-100 text-amber-800'
-                  }`}>
-                    {bookingStats.belumDibooking} baru
-                  </span>
-                )}
-                <span className={activeAdminTab === 'bookings' ? 'text-emerald-100' : 'text-slate-400'}>
-                  {bookings.length}
+              <Bell className="w-4 h-4" />
+              {unreadNotificationsCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#15803D] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                  {unreadNotificationsCount}
                 </span>
-              </span>
+              )}
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveAdminTab('categories')}
-              className={`px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-between gap-2.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeAdminTab === 'categories'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
+              onClick={() => handleSidebarSelect('settings')}
+              className="flex items-center gap-2.5 pl-1.5 pr-3 py-1.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-colors cursor-pointer"
+              title={currentUser.email}
             >
-              <span className="flex items-center gap-2">
-                <Layers className={`w-4 h-4 ${activeAdminTab === 'categories' ? 'text-blue-400' : 'text-slate-400'}`} />
-                <span>Kelola Kategori</span>
+              <span className="w-7 h-7 rounded-full bg-gradient-to-br from-[#0284C7] to-[#15803D] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                {currentUser.name.charAt(0).toUpperCase()}
               </span>
-              <span className={`text-[11px] font-mono tabular-nums font-bold ${activeAdminTab === 'categories' ? 'text-slate-300' : 'text-slate-400'}`}>
-                {categories.length}
+              <span className="text-xs font-bold text-[#0B2545] max-w-[110px] truncate">
+                {currentUser.name}
               </span>
+            </button>
+          </div>
+        </header>
+
+        {/* Dynamic Main Viewport */}
+        <div className="min-w-0 space-y-6">
+
+      {/* ========================================================================= */}
+      {/* TAB 0: DASHBOARD OVERVIEW (KPI Cards + Statistik Booking + Terpopuler)    */}
+      {/* ========================================================================= */}
+      {activeAdminTab === 'overview' && (
+        <div className="space-y-6">
+          {/* 4 Soft-Tinted KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <button
+              type="button"
+              onClick={() => handleSidebarSelect('places')}
+              className="text-left bg-[#ECFDF5] hover:bg-[#E2FAEE] p-5 rounded-2xl border border-emerald-200/80 transition-all cursor-pointer group shadow-2xs"
+            >
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-white/90 border border-emerald-200 text-[#15803D] flex items-center justify-center shrink-0 shadow-2xs">
+                  <MapPin className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-600">Total Tempat</p>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-[#0B2545] tabular-nums tracking-tight mt-0.5">
+                    {adminStats?.totalPlaces ?? places.length}
+                  </div>
+                  <p className="text-[11px] font-semibold text-[#15803D] mt-0.5 tabular-nums flex items-center gap-1">
+                    <TrendingUp className="w-3 h-3" />
+                    <span>{reservablePlacesCount} siap booking</span>
+                  </p>
+                </div>
+              </div>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveAdminTab('reviews')}
-              className={`px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-between gap-2.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeAdminTab === 'reviews'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
+              onClick={() => handleSidebarSelect('bookings')}
+              className="text-left bg-[#EFF6FF] hover:bg-[#E5F0FF] p-5 rounded-2xl border border-sky-200/80 transition-all cursor-pointer group shadow-2xs"
             >
-              <span className="flex items-center gap-2">
-                <MessageSquare className={`w-4 h-4 ${activeAdminTab === 'reviews' ? 'text-blue-400' : 'text-slate-400'}`} />
-                <span>Moderasi Review</span>
-              </span>
-              <span className={`text-[11px] font-mono tabular-nums font-bold ${activeAdminTab === 'reviews' ? 'text-slate-300' : 'text-slate-400'}`}>
-                {reviews.length}
-              </span>
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-white/90 border border-sky-200 text-[#0284C7] flex items-center justify-center shrink-0 shadow-2xs">
+                  <Calendar className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-600">Total Booking</p>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-[#0B2545] tabular-nums tracking-tight mt-0.5">
+                    {adminStats?.totalBookings ?? bookings.length}
+                  </div>
+                  <p className="text-[11px] font-semibold text-[#0284C7] mt-0.5 tabular-nums">
+                    {bookingStats.belumDibooking} menunggu · {bookingStats.sudahDibooking} disetujui
+                  </p>
+                </div>
+              </div>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveAdminTab('users')}
-              className={`px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-between gap-2.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeAdminTab === 'users'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
+              onClick={() => handleSidebarSelect('users')}
+              className="text-left bg-[#EEF2FF] hover:bg-[#E5EAFF] p-5 rounded-2xl border border-indigo-200/80 transition-all cursor-pointer group shadow-2xs"
             >
-              <span className="flex items-center gap-2">
-                <Users className={`w-4 h-4 ${activeAdminTab === 'users' ? 'text-blue-400' : 'text-slate-400'}`} />
-                <span>Kelola Pengguna</span>
-              </span>
-              <span className={`text-[11px] font-mono tabular-nums font-bold ${activeAdminTab === 'users' ? 'text-slate-300' : 'text-slate-400'}`}>
-                {users.length}
-              </span>
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-white/90 border border-indigo-200 text-indigo-600 flex items-center justify-center shrink-0 shadow-2xs">
+                  <Users className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-600">Total Pengguna</p>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-[#0B2545] tabular-nums tracking-tight mt-0.5">
+                    {adminStats?.totalUsers ?? users.length}
+                  </div>
+                  <p className="text-[11px] font-semibold text-indigo-700 mt-0.5 tabular-nums">
+                    {adminStats?.totalCategories ?? dynamicCategoriesMeta.length} kategori aktif
+                  </p>
+                </div>
+              </div>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveAdminTab('notifications')}
-              className={`px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors flex items-center justify-between gap-2.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                activeAdminTab === 'notifications'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              }`}
+              onClick={() => handleSidebarSelect('reviews')}
+              className="text-left bg-[#F0FDF4] hover:bg-[#E5FCEB] p-5 rounded-2xl border border-emerald-200/80 transition-all cursor-pointer group shadow-2xs"
             >
-              <span className="flex items-center gap-2">
-                <Bell className={`w-4 h-4 ${activeAdminTab === 'notifications' ? 'text-blue-400' : 'text-slate-400'}`} />
-                <span>Notifikasi</span>
-              </span>
-              <span className={`text-[11px] font-mono tabular-nums font-bold ${
-                unreadNotificationsCount > 0
-                  ? activeAdminTab === 'notifications'
-                    ? 'text-blue-300'
-                    : 'text-blue-600'
-                  : activeAdminTab === 'notifications'
-                    ? 'text-slate-300'
-                    : 'text-slate-400'
-              }`}>
-                {unreadNotificationsCount}
-              </span>
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-white/90 border border-emerald-200 text-[#16A34A] flex items-center justify-center shrink-0 shadow-2xs">
+                  <Star className="w-5 h-5 fill-[#16A34A]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-600">Rating Rata-rata</p>
+                  <div className="text-2xl sm:text-3xl font-extrabold text-[#0B2545] tabular-nums tracking-tight mt-0.5">
+                    {averageRating}
+                  </div>
+                  <p className="text-[11px] font-semibold text-[#15803D] mt-0.5 tabular-nums">
+                    Dari {adminStats?.totalReviews ?? reviews.length} ulasan warga
+                  </p>
+                </div>
+              </div>
             </button>
-          </nav>
+          </div>
 
-          {/* Regional Breakdown Quick Summary in Rail (Desktop) */}
-          <div className="hidden lg:block pt-3.5 border-t border-slate-100 px-2 space-y-3">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-bold text-slate-700">Sebaran 5 Wilayah</span>
-              <button
-                type="button"
-                onClick={() => handleViewAllPlaces('Semua Wilayah')}
-                className="font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
-              >
-                Lihat semua
-              </button>
-            </div>
-            <div className="space-y-2.5">
-              {regionBreakdown.map((reg) => (
-                <button
-                  key={reg.region}
-                  type="button"
-                  onClick={() => handleViewAllPlaces(reg.region)}
-                  className="w-full text-left group cursor-pointer space-y-1"
+          {/* Main Analytics Grid: Statistik Booking Chart + Destinasi Terpopuler */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* Left: Statistik Booking Spline Chart */}
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="text-base sm:text-lg font-extrabold text-[#0B2545] tracking-tight">
+                    Statistik Booking
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Distribusi reservasi pengunjung per bulan di platform Javera
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 bg-emerald-50 border border-emerald-200/80 px-3 py-1 rounded-full shrink-0">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#15803D]" />
+                  <span>Booking ({bookings.length})</span>
+                </div>
+              </div>
+
+              <div className="relative w-full">
+                <svg
+                  viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
+                  className="w-full h-48 sm:h-52 overflow-visible"
+                  role="img"
+                  aria-label="Grafik Statistik Booking Bulanan"
                 >
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-slate-600 group-hover:text-blue-600 transition-colors font-medium truncate">
-                      {reg.region}
-                    </span>
-                    <span className="font-mono tabular-nums font-bold text-slate-800">
-                      {reg.count}
-                    </span>
-                  </div>
-                  <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-blue-600/80 group-hover:bg-blue-600 rounded-full transition-all"
-                      style={{ width: `${reg.percent}%` }}
+                  <defs>
+                    <linearGradient id="javeraBookingFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#16A34A" stopOpacity="0.22" />
+                      <stop offset="100%" stopColor="#0284C7" stopOpacity="0.02" />
+                    </linearGradient>
+                  </defs>
+
+                  {/* Subtle Horizontal Grid Lines */}
+                  {[0.25, 0.5, 0.75, 1].map((step) => {
+                    const y = 18 + (1 - step) * (chartGeometry.height - 38);
+                    return (
+                      <line
+                        key={step}
+                        x1={20}
+                        x2={chartGeometry.width - 20}
+                        y1={y}
+                        y2={y}
+                        stroke="#E2E8F0"
+                        strokeDasharray="3 3"
+                        strokeWidth="1"
+                      />
+                    );
+                  })}
+
+                  {chartGeometry.areaPath && (
+                    <path d={chartGeometry.areaPath} fill="url(#javeraBookingFill)" />
+                  )}
+                  {chartGeometry.linePath && (
+                    <path
+                      d={chartGeometry.linePath}
+                      fill="none"
+                      stroke="#0F766E"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
                     />
-                  </div>
+                  )}
+
+                  {/* Data Points & X Axis Labels */}
+                  {chartGeometry.points.map((pt, idx) => {
+                    const isHovered = hoveredChartIdx === idx;
+                    return (
+                      <g key={pt.label}>
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={isHovered ? 6 : 3.8}
+                          fill={isHovered ? '#15803D' : '#FFFFFF'}
+                          stroke="#0F766E"
+                          strokeWidth="2.2"
+                          className="cursor-pointer transition-all"
+                          onMouseEnter={() => setHoveredChartIdx(idx)}
+                          onMouseLeave={() => setHoveredChartIdx(null)}
+                        />
+                        {isHovered && (
+                          <g transform={`translate(${pt.x}, ${Math.max(20, pt.y - 16)})`}>
+                            <rect
+                              x="-34"
+                              y="-18"
+                              width="68"
+                              height="22"
+                              rx="6"
+                              fill="#062C2B"
+                            />
+                            <text
+                              textAnchor="middle"
+                              y="-3"
+                              fill="#FFFFFF"
+                              fontSize="10"
+                              fontWeight="700"
+                            >
+                              {pt.label}: {pt.count}
+                            </text>
+                          </g>
+                        )}
+                        <text
+                          x={pt.x}
+                          y={chartGeometry.height - 2}
+                          textAnchor="middle"
+                          fill={isHovered ? '#0F766E' : '#64748B'}
+                          fontSize="10"
+                          fontWeight={isHovered ? '700' : '500'}
+                        >
+                          {pt.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
+            </div>
+
+            {/* Right: Destinasi Terpopuler */}
+            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs flex flex-col justify-between">
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <h2 className="text-base sm:text-lg font-extrabold text-[#0B2545] tracking-tight">
+                  Destinasi Terpopuler
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => handleSidebarSelect('places')}
+                  className="text-xs font-bold text-[#0284C7] hover:text-[#0369A1] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Lihat Semua</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
-              ))}
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {popularDestinations.map((dest, idx) => (
+                  <button
+                    key={dest.id}
+                    type="button"
+                    onClick={() => openPlaceDetail(dest.id)}
+                    className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50/80 rounded-xl px-2 -mx-2 transition-colors cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-5 text-xs font-bold text-slate-400 tabular-nums shrink-0">
+                        {idx + 1}
+                      </span>
+                      <img
+                        src={dest.imageUrl || TEBET_ECO_PARK_IMAGE}
+                        alt={dest.name}
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.src = TEBET_ECO_PARK_IMAGE;
+                        }}
+                        className="w-11 h-9 rounded-lg object-cover shrink-0 border border-slate-200/80"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-[#0B2545] group-hover:text-[#0F766E] truncate transition-colors">
+                          {dest.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">{dest.region}</p>
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <div className="text-xs font-extrabold text-[#0B2545] tabular-nums flex items-center justify-end gap-1">
+                        <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                        <span>{(dest.rating || 0).toFixed(1)}</span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 tabular-nums">
+                        {dest.reviewCount || 0} ulasan
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </aside>
 
-        {/* Right Main Content Viewport */}
-        <div className="min-w-0 space-y-6">
+          {/* Bottom Row: Antrean Booking Terbaru + Sebaran 5 Wilayah Jakarta */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-extrabold text-[#0B2545]">Booking Terbaru</h3>
+                  <p className="text-xs text-slate-500">Permintaan kunjungan terbaru yang masuk ke sistem</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSidebarSelect('bookings')}
+                  className="text-xs font-bold text-[#0F766E] hover:text-[#15803D] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Kelola Booking</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {recentOverviewBookings.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-400">
+                  Belum ada data booking yang tercatat.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {recentOverviewBookings.map((bkg) => (
+                    <div
+                      key={bkg.id}
+                      onClick={() => {
+                        setSelectedAdminBooking(bkg);
+                        handleSidebarSelect('bookings');
+                      }}
+                      className="py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70 rounded-xl px-2 -mx-2 cursor-pointer transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] font-bold text-[#0F766E] bg-emerald-50 px-2 py-0.5 rounded-md">
+                            {bkg.bookingCode}
+                          </span>
+                          <span className="text-xs font-bold text-[#0B2545] truncate">
+                            {bkg.placeName}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1 truncate">
+                          {bkg.userName} · {bkg.visitDate} · {bkg.visitorCount} orang
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 capitalize shrink-0">
+                        {bkg.status.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-extrabold text-[#0B2545]">Sebaran 5 Wilayah</h3>
+                  <p className="text-xs text-slate-500">Distribusi destinasi di seluruh DKI Jakarta</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSidebarSelect('places');
+                    handleViewAllPlaces('Semua Wilayah');
+                  }}
+                  className="text-xs font-bold text-[#0284C7] hover:text-[#0369A1] cursor-pointer"
+                >
+                  Lihat semua
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                {regionBreakdown.map((reg) => (
+                  <button
+                    key={reg.region}
+                    type="button"
+                    onClick={() => {
+                      handleSidebarSelect('places');
+                      handleViewAllPlaces(reg.region);
+                    }}
+                    className="w-full text-left group cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-700 group-hover:text-[#0F766E] transition-colors font-semibold truncate">
+                        {reg.region}
+                      </span>
+                      <span className="font-mono tabular-nums font-bold text-[#0B2545]">
+                        {reg.count} tempat
+                      </span>
+                    </div>
+                    <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#0284C7] to-[#15803D] rounded-full transition-all"
+                        style={{ width: `${reg.percent}%` }}
+                      />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* TAB 1: KELOLA TEMPAT (Hierarchical: Kategori  →  Wilayah  →  Daftar Tempat)    */}
@@ -1082,7 +1458,7 @@ export const AdminView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openAddPlaceModal()}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="px-4 py-2 bg-[#15803D] hover:bg-[#166534] text-white text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Tambah Tempat</span>
@@ -1191,7 +1567,7 @@ export const AdminView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openAddPlaceModal(selectedCategory)}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap shrink-0 cursor-pointer"
+                    className="px-4 py-2 bg-[#15803D] hover:bg-[#166534] text-white text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Tambah {currentCategoryMeta.name}</span>
@@ -1325,7 +1701,7 @@ export const AdminView: React.FC = () => {
                       selectedCategory,
                       selectedRegion !== 'Semua Wilayah' ? selectedRegion : 'Jakarta Pusat'
                     )}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap shrink-0 cursor-pointer"
+                    className="px-4 py-2 bg-[#15803D] hover:bg-[#166534] text-white text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 self-start sm:self-auto whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Tambah Tempat Baru</span>
@@ -1520,7 +1896,7 @@ export const AdminView: React.FC = () => {
                         selectedCategory,
                         selectedRegion !== 'Semua Wilayah' ? selectedRegion : 'Jakarta Pusat'
                       )}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition-colors mt-2 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#15803D] hover:bg-[#166534] text-white text-xs font-bold rounded-xl transition-colors mt-2 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Tambah Tempat Pertama</span>
@@ -1631,7 +2007,7 @@ export const AdminView: React.FC = () => {
               <button
                 type="submit"
                 disabled={isSavingCategory}
-                className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full py-2.5 bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white font-semibold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {editingCategoryId ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
                 <span>{isSavingCategory ? 'Menyimpan...' : editingCategoryId ? 'Simpan Perubahan' : 'Simpan Kategori'}</span>
@@ -1887,7 +2263,7 @@ export const AdminView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSendingNotif}
-                  className="w-full py-2 px-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                  className="w-full py-2 px-3 bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
                 >
                   {isSendingNotif ? 'Mengirim...' : 'Kirim Notifikasi'}
                 </button>
@@ -2525,6 +2901,72 @@ export const AdminView: React.FC = () => {
         </div>
       )}
 
+      {/* ========================================================================= */}
+      {/* TAB 6: PENGATURAN ADMIN & AKUN                                            */}
+      {/* ========================================================================= */}
+      {activeAdminTab === 'settings' && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs">
+            <h2 className="text-lg font-extrabold text-[#0B2545] tracking-tight">
+              Pengaturan Panel & Akun Administrator
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Kelola informasi akun pengelola, pratinjau halaman publik, dan pemeliharaan data sampel.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 space-y-4 shadow-2xs">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#0284C7] to-[#15803D] text-white font-bold text-lg flex items-center justify-center shrink-0">
+                  {currentUser.name.charAt(0).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-[#0B2545] truncate">{currentUser.name}</h3>
+                  <p className="text-xs text-slate-500 font-mono truncate">{currentUser.email}</p>
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => navigatePage('profile')}
+                  className="px-4 py-2 bg-[#0F766E] hover:bg-[#0D635C] text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                >
+                  Ubah Kata Sandi & Profil
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigatePage('home')}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                >
+                  Lihat Beranda Publik
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 space-y-4 shadow-2xs">
+              <div>
+                <h3 className="text-sm font-bold text-[#0B2545]">Pemeliharaan Data Sampel</h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  Kembalikan data tempat, kategori, dan ulasan ke koleksi bawaan Javera jika diperlukan saat pengujian atau kurasi ulang.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={resetAllDataToDefault}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset ke Data Sampel Awal</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
         </div>
       </div>
 
@@ -2926,7 +3368,7 @@ export const AdminView: React.FC = () => {
                     ? 'bg-amber-600 hover:bg-amber-700'
                     : bookingActionModal.type === 'reject'
                     ? 'bg-rose-600 hover:bg-rose-700'
-                    : 'bg-blue-600 hover:bg-blue-700'
+                    : 'bg-[#15803D] hover:bg-[#166534]'
                 }`}
               >
                 {bookingActionModal.type === 'process' && 'Tandai Sedang Diproses'}
@@ -3515,7 +3957,7 @@ export const AdminView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={isSavingPlace}
-                  className="px-5 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-xl shadow-sm transition-colors cursor-pointer"
+                  className="px-5 py-2.5 text-xs font-bold text-white bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 rounded-xl shadow-sm transition-colors cursor-pointer"
                 >
                   {isSavingPlace ? 'Menyimpan...' : editingPlaceId ? 'Simpan Perubahan' : 'Terbitkan Tempat'}
                 </button>

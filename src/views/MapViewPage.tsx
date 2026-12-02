@@ -89,11 +89,11 @@ export const MapViewPage: React.FC = () => {
       {/* 1. Header & Provider Toggle */}
       <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4 pb-2 border-b border-slate-100">
         <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-blue-700 text-xs font-semibold mb-2">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[#0F766E] text-xs font-semibold mb-2">
             <Compass className="w-3.5 h-3.5" />
             <span>Peta Interaktif Jakarta</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0B2545] tracking-tight">
             Peta Ruang Publik & Fasilitas Kota
           </h1>
           <p className="text-sm text-slate-500 mt-1 max-w-2xl">
@@ -107,11 +107,11 @@ export const MapViewPage: React.FC = () => {
             onClick={() => setMapProvider('google')}
             className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
               mapProvider === 'google'
-                ? 'bg-white text-blue-600 shadow-xs'
+                ? 'bg-white text-[#15803D] shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-[#15803D] inline-block" />
             <span>Google Maps</span>
           </button>
           <button
@@ -195,7 +195,7 @@ export const MapViewPage: React.FC = () => {
               onClick={() => setSelectedCategory('all')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition-all cursor-pointer ${
                 selectedCategory === 'all'
-                  ? 'bg-blue-600 text-white shadow-xs'
+                  ? 'bg-[#15803D] text-white shadow-xs'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
               }`}
             >
@@ -455,7 +455,7 @@ export const MapViewPage: React.FC = () => {
 
                 <button
                   onClick={() => openPlaceDetail(selectedPlace.id)}
-                  className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2 text-xs font-bold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   <span>Buka Detail</span>
                   <ExternalLink className="w-3.5 h-3.5" />

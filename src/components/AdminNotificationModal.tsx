@@ -97,16 +97,16 @@ export const AdminNotificationModal: React.FC = () => {
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0284C7] to-[#15803D] text-white flex items-center justify-center shadow-xs">
               <Bell className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 id="notif-modal-title" className="text-sm font-bold text-slate-900">
+                <h3 id="notif-modal-title" className="text-sm font-bold text-[#0B2545]">
                   {isAdmin ? 'Notifikasi Sistem Admin' : 'Pemberitahuan & Aktivitas Kota'}
                 </h3>
                 {unreadNotificationsCount > 0 && (
-                  <span className="bg-blue-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full font-mono tabular-nums">
+                  <span className="bg-[#15803D] text-white text-[10px] font-bold px-2 py-0.5 rounded-full font-mono tabular-nums">
                     {unreadNotificationsCount} Baru
                   </span>
                 )}
@@ -124,7 +124,7 @@ export const AdminNotificationModal: React.FC = () => {
               <button
                 type="button"
                 onClick={markAllNotificationsAsRead}
-                className="text-xs font-semibold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100/80 px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+                className="text-xs font-semibold text-[#0F766E] hover:text-[#15803D] bg-emerald-50 hover:bg-emerald-100/80 px-2.5 py-1.5 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
                 title="Tandai semua notifikasi sudah dibaca"
               >
                 <CheckCheck className="w-3.5 h-3.5" />
@@ -149,7 +149,7 @@ export const AdminNotificationModal: React.FC = () => {
             onClick={() => setActiveFilter('all')}
             className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               activeFilter === 'all'
-                ? 'bg-slate-900 text-white'
+                ? 'bg-[#062C2B] text-white'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
@@ -160,7 +160,7 @@ export const AdminNotificationModal: React.FC = () => {
             onClick={() => setActiveFilter('unread')}
             className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
               activeFilter === 'unread'
-                ? 'bg-blue-600 text-white'
+                ? 'bg-[#15803D] text-white'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >

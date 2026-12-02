@@ -300,7 +300,7 @@ export const DetailView: React.FC = () => {
 
         {/* Place Title */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#0B2545] tracking-tight">
             {place.name}
           </h1>
 
@@ -316,7 +316,7 @@ export const DetailView: React.FC = () => {
             </div>
             <button
               onClick={handleOpenGoogleMaps}
-              className="px-3.5 sm:px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl shadow-sm shadow-blue-500/20 transition-colors flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 sm:px-4 py-2 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               <Navigation className="w-3.5 h-3.5" />
               <span>Lihat Rute</span>
