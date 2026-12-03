@@ -35,7 +35,6 @@ import { ExploreHariIni } from '../components/home/ExploreHariIni';
 import { JakartaPicks } from '../components/home/JakartaPicks';
 import { JakartaDalamSatuHari } from '../components/home/JakartaDalamSatuHari';
 import { JakartaPunyaCerita } from '../components/home/JakartaPunyaCerita';
-import { JaveraJournal } from '../components/home/JaveraJournal';
 
 const REGION_EXPLORE_CARDS = [
   {
@@ -510,19 +509,14 @@ export const HomeView: React.FC = () => {
       </section>
 
       {/* ========================================================================= */}
-      {/* 7. JAVERA JOURNAL (Digital Travel Magazine)                               */}
-      {/* ========================================================================= */}
-      <JaveraJournal />
-
-      {/* ========================================================================= */}
-      {/* 8. DESTINASI PILIHAN WARGA JAKARTA (Jakarta Picks)                        */}
+      {/* 7. DESTINASI PILIHAN WARGA JAKARTA (Jakarta Picks)                        */}
       {/* ========================================================================= */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <JakartaPicks places={places} />
       </div>
 
       {/* ========================================================================= */}
-      {/* 9. RESERVASI KUNJUNGAN MUDAH (Light Mint & Sky Card)                      */}
+      {/* 8. RESERVASI KUNJUNGAN MUDAH (Light Mint & Sky Card)                      */}
       {/* ========================================================================= */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="bg-gradient-to-br from-[#ECFDF5] via-[#F4FAFF] to-[#E6F4FD] rounded-3xl p-6 sm:p-8 lg:p-10 border border-emerald-200/70 shadow-[0_8px_30px_rgba(15,118,110,0.06)] space-y-7">
