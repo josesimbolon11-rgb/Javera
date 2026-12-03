@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { isDatabaseConfigured, query, withTransaction } from '../db.ts';
+import { extractDbErrorInfo, isDatabaseConfigured, query, withTransaction } from '../db.ts';
 import { ensureDatabaseReady } from '../migrate.ts';
 import { seedDatabaseIfEmpty } from '../seed.ts';
 import { requireAdmin, requireAuth } from '../auth.ts';
@@ -8,6 +8,7 @@ import type { AuthRequest } from '../auth.ts';
 import { publishRealtimeEvent, registerSseClient } from '../events.ts';
 import {
   adminNotificationCreateSchema,
+  adminUserUpdateSchema,
   categoryCreateSchema,
   categoryUpdateSchema,
   reviewCreateSchema,
@@ -693,6 +694,218 @@ router.get('/users', requireAdmin, async (_req: AuthRequest, res) => {
   } catch (error) {
     console.error('[Users Admin GET]', error);
     res.status(500).json({ error: 'Gagal memuat daftar pengguna.' });
+  }
+});
+
+const handleAdminUpdateUser = async (req: AuthRequest, res: import('express').Response) => {
+  try {
+    if (!(await requireDb())) {
+      res.status(503).json({ error: 'Database belum dikonfigurasi.', code: 'DB_NOT_CONFIGURED' });
+      return;
+    }
+
+    const targetId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!targetId) {
+      res.status(400).json({ error: 'ID pengguna tidak valid.' });
+      return;
+    }
+
+    const parsed = adminUserUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Data pengguna tidak valid.',
+      });
+      return;
+    }
+
+    const data = parsed.data;
+    const normalizedEmail = data.email.trim().toLowerCase();
+    const nextOccupation = data.occupation?.trim() || null;
+    const nextPhone = data.phone?.trim() || null;
+
+    const outcome = await withTransaction(async (client) => {
+      const existingRes = await client.query<DbUserRow>(
+        'SELECT * FROM users WHERE id = $1 LIMIT 1',
+        [targetId]
+      );
+      const existing = existingRes.rows[0];
+      if (!existing) {
+        return { ok: false as const, status: 404, error: 'Pengguna tidak ditemukan.' };
+      }
+
+      if (existing.id === req.authUser!.sub && data.role !== 'admin') {
+        return {
+          ok: false as const,
+          status: 400,
+          error: 'Anda tidak dapat menurunkan peran akun admin yang sedang digunakan.',
+        };
+      }
+
+      if (existing.role === 'admin' && data.role !== 'admin') {
+        const adminCountRes = await client.query<{ total: number }>(
+          `SELECT COUNT(*)::int AS total FROM users WHERE role = 'admin'`
+        );
+        if (Number(adminCountRes.rows[0]?.total || 0) <= 1) {
+          return {
+            ok: false as const,
+            status: 400,
+            error: 'Minimal harus terdapat satu akun Admin aktif di sistem.',
+          };
+        }
+      }
+
+      const duplicateEmailRes = await client.query<{ id: string }>(
+        'SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND id <> $2 LIMIT 1',
+        [normalizedEmail, targetId]
+      );
+      if (duplicateEmailRes.rows.length > 0) {
+        return {
+          ok: false as const,
+          status: 409,
+          error: 'Email tersebut sudah digunakan oleh akun lain.',
+        };
+      }
+
+      const updatedRes = await client.query<DbUserRow>(
+        `UPDATE users
+         SET name = $1,
+             email = $2,
+             role = $3,
+             occupation = $4,
+             phone = $5
+         WHERE id = $6
+         RETURNING *`,
+        [data.name.trim(), normalizedEmail, data.role, nextOccupation, nextPhone, targetId]
+      );
+
+      return { ok: true as const, user: mapUserRow(updatedRes.rows[0]) };
+    });
+
+    if (!outcome.ok) {
+      res.status(outcome.status).json({ error: outcome.error });
+      return;
+    }
+
+    res.json({ user: outcome.user });
+  } catch (error) {
+    const info = extractDbErrorInfo(error);
+    if (info.pgCode === '23505') {
+      res.status(409).json({ error: 'Email tersebut sudah digunakan oleh akun lain.' });
+      return;
+    }
+    console.error('[Users Admin PUT]', info.pgCode || '', info.safeReason);
+    res.status(500).json({ error: 'Gagal memperbarui data pengguna.' });
+  }
+};
+
+router.put('/users/:id', requireAdmin, handleAdminUpdateUser);
+router.patch('/users/:id', requireAdmin, handleAdminUpdateUser);
+
+router.delete('/users/:id', requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    if (!(await requireDb())) {
+      res.status(503).json({ error: 'Database belum dikonfigurasi.', code: 'DB_NOT_CONFIGURED' });
+      return;
+    }
+
+    const targetId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!targetId) {
+      res.status(400).json({ error: 'ID pengguna tidak valid.' });
+      return;
+    }
+
+    if (targetId === req.authUser!.sub) {
+      res.status(400).json({
+        error: 'Anda tidak dapat menghapus akun admin yang sedang digunakan.',
+      });
+      return;
+    }
+
+    const outcome = await withTransaction(async (client) => {
+      const existingRes = await client.query<DbUserRow>(
+        'SELECT * FROM users WHERE id = $1 LIMIT 1',
+        [targetId]
+      );
+      const existing = existingRes.rows[0];
+      if (!existing) {
+        return { ok: false as const, status: 404, error: 'Pengguna tidak ditemukan.' };
+      }
+
+      if (existing.role === 'admin') {
+        const adminCountRes = await client.query<{ total: number }>(
+          `SELECT COUNT(*)::int AS total FROM users WHERE role = 'admin'`
+        );
+        if (Number(adminCountRes.rows[0]?.total || 0) <= 1) {
+          return {
+            ok: false as const,
+            status: 400,
+            error: 'Minimal harus terdapat satu akun Admin aktif di sistem.',
+          };
+        }
+      }
+
+      const bookingCountRes = await client.query<{ total: number }>(
+        'SELECT COUNT(*)::int AS total FROM bookings WHERE user_id = $1',
+        [targetId]
+      );
+      const bookingCount = Number(bookingCountRes.rows[0]?.total || 0);
+      if (bookingCount > 0) {
+        return {
+          ok: false as const,
+          status: 409,
+          error: `Pengguna tidak dapat dihapus karena masih memiliki ${bookingCount} data reservasi/booking terkait.`,
+        };
+      }
+
+      const affectedPlaceRows = await client.query<{ place_id: string }>(
+        'SELECT DISTINCT place_id FROM reviews WHERE user_id = $1',
+        [targetId]
+      );
+      const affectedPlaceIds = affectedPlaceRows.rows.map((r) => r.place_id);
+
+      await client.query('DELETE FROM users WHERE id = $1', [targetId]);
+
+      for (const placeId of affectedPlaceIds) {
+        const statsRes = await client.query<{ avg_rating: string | null; total: string }>(
+          'SELECT ROUND(AVG(rating)::numeric, 1) AS avg_rating, COUNT(*)::text AS total FROM reviews WHERE place_id = $1',
+          [placeId]
+        );
+        const avgRating = Number(statsRes.rows[0]?.avg_rating || 5.0);
+        const reviewCount = Number(statsRes.rows[0]?.total || 0);
+        await client.query('UPDATE places SET rating = $1, review_count = $2 WHERE id = $3', [
+          avgRating,
+          reviewCount,
+          placeId,
+        ]);
+      }
+
+      return { ok: true as const, deletedId: targetId, affectedPlaceIds };
+    });
+
+    if (!outcome.ok) {
+      res.status(outcome.status).json({ error: outcome.error });
+      return;
+    }
+
+    if (outcome.affectedPlaceIds.length > 0) {
+      publishRealtimeEvent({
+        type: 'review:changed',
+        scope: 'all',
+        payload: { deletedUserId: outcome.deletedId },
+      });
+    }
+
+    res.json({ deletedId: outcome.deletedId });
+  } catch (error) {
+    const info = extractDbErrorInfo(error);
+    if (info.pgCode === '23503') {
+      res.status(409).json({
+        error: 'Pengguna tidak dapat dihapus karena masih memiliki data reservasi/booking terkait.',
+      });
+      return;
+    }
+    console.error('[Users Admin DELETE]', info.pgCode || '', info.safeReason);
+    res.status(500).json({ error: 'Gagal menghapus pengguna dari database.' });
   }
 });
 

@@ -405,6 +405,26 @@ export const javeraApi = {
 
   getUsers: () => request<{ users: User[] }>('/users'),
 
+  updateUser: (
+    id: string,
+    payload: {
+      name: string;
+      email: string;
+      role: 'user' | 'admin';
+      occupation?: string;
+      phone?: string;
+    }
+  ) =>
+    request<{ user: User }>(`/users/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteUser: (id: string) =>
+    request<{ deletedId: string }>(`/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
   resetSampleDatabase: () =>
     request<{ ok: boolean }>('/admin/reset-seed', { method: 'POST' }),
 };

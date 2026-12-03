@@ -203,6 +203,23 @@ export const adminNotificationCreateSchema = z.object({
   linkPlaceId: z.string().trim().max(100).optional(),
 });
 
+export const adminUserUpdateSchema = z.object({
+  name: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter').max(120),
+  email: z.string().trim().email('Format email tidak valid').max(160),
+  role: z.enum(['user', 'admin']),
+  occupation: z.string().trim().max(120).optional().nullable(),
+  phone: z
+    .string()
+    .trim()
+    .max(30, 'Nomor telepon maksimal 30 karakter')
+    .refine(
+      (val) => val.length === 0 || /^[0-9+\-\s()]{8,25}$/.test(val),
+      'Format nomor telepon tidak valid (8–25 digit)'
+    )
+    .optional()
+    .nullable(),
+});
+
 export const REGION_CENTER_COORDS: Record<JakartaRegion, [number, number]> = {
   'Jakarta Pusat': [-6.1805, 106.8284],
   'Jakarta Selatan': [-6.2615, 106.8106],

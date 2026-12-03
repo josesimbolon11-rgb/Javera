@@ -114,6 +114,17 @@ interface AppContextType {
     linkPlaceId?: string;
   }) => Promise<boolean>;
   deleteNotification: (id: string) => Promise<void>;
+  updateAdminUser: (
+    id: string,
+    updatedData: {
+      name: string;
+      email: string;
+      role: 'user' | 'admin';
+      occupation?: string;
+      phone?: string;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteAdminUser: (id: string) => Promise<boolean>;
   resetAllDataToDefault: () => Promise<void>;
 
   // Booking Feature Operations
@@ -1208,6 +1219,71 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const updateAdminUser = async (
+    id: string,
+    updatedData: {
+      name: string;
+      email: string;
+      role: 'user' | 'admin';
+      occupation?: string;
+      phone?: string;
+    }
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!dbReady || currentUser?.role !== 'admin') {
+      const msg = 'Akses ditolak atau database belum terhubung.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+
+    try {
+      const { user } = await javeraApi.updateUser(id, updatedData);
+      setUsers((prev) => prev.map((u) => (u.id === id ? user : u)));
+      if (currentUser.id === id) {
+        setCurrentUser(user);
+      }
+      const statsRes = await javeraApi.getAdminStats().catch(() => null);
+      if (statsRes) setAdminStats(statsRes.stats);
+      showToast(`Data pengguna "${user.name}" berhasil diperbarui.`, 'success');
+      return { ok: true };
+    } catch (err) {
+      const msg =
+        err instanceof ApiError ? err.message : 'Gagal memperbarui data pengguna.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+  };
+
+  const deleteAdminUser = async (id: string): Promise<boolean> => {
+    if (!dbReady || currentUser?.role !== 'admin') {
+      showToast('Akses ditolak atau database belum terhubung.', 'error');
+      return false;
+    }
+
+    const target = users.find((u) => u.id === id);
+    try {
+      await javeraApi.deleteUser(id);
+      setUsers((prev) => prev.filter((u) => u.id !== id));
+      setReviews((prev) => prev.filter((r) => r.userId !== id));
+      const [statsRes, placesRes] = await Promise.allSettled([
+        javeraApi.getAdminStats(),
+        javeraApi.getPlaces(),
+      ]);
+      if (statsRes.status === 'fulfilled') setAdminStats(statsRes.value.stats);
+      if (placesRes.status === 'fulfilled') setPlaces(placesRes.value.places);
+      showToast(
+        `Pengguna "${target?.name || ''}" berhasil dihapus dari database.`,
+        'success'
+      );
+      return true;
+    } catch (err) {
+      showToast(
+        err instanceof ApiError ? err.message : 'Gagal menghapus pengguna.',
+        'error'
+      );
+      return false;
+    }
+  };
+
   const resetAllDataToDefault = async () => {
     if (!dbReady || currentUser?.role !== 'admin') {
       showToast('Akses ditolak atau database belum terhubung.', 'error');
@@ -1286,6 +1362,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteCategory,
         sendAdminNotification,
         deleteNotification,
+        updateAdminUser,
+        deleteAdminUser,
         resetAllDataToDefault,
         bookings,
         createBooking,

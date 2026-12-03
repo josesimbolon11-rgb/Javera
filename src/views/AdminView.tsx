@@ -1,6 +1,6 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
-import { Place, CategoryInfo, CategoryId, JakartaRegion, BookingRecord, BookingStatus } from '../types';
+import { Place, CategoryInfo, CategoryId, JakartaRegion, BookingRecord, BookingStatus, User as UserAccount } from '../types';
 import { AdminRevenueCryptoChart } from '../components/AdminRevenueCryptoChart';
 import { JaveraLogo } from '../components/JaveraLogo';
 import { 
@@ -201,6 +201,8 @@ export const AdminView: React.FC = () => {
     deleteCategory,
     sendAdminNotification,
     deleteNotification,
+    updateAdminUser,
+    deleteAdminUser,
     resetAllDataToDefault,
     openPlaceDetail,
     showToast,
@@ -228,8 +230,9 @@ export const AdminView: React.FC = () => {
   const [hoveredChartIdx, setHoveredChartIdx] = useState<number | null>(null);
 
   // Booking Management States
+  const bookingTableRef = useRef<HTMLDivElement>(null);
   const [bookingSearchQuery, setBookingSearchQuery] = useState('');
-  const [bookingStatusFilter, setBookingStatusFilter] = useState<'all' | BookingStatus>('all');
+  const [bookingStatusFilter, setBookingStatusFilter] = useState<'all' | BookingStatus | 'ditolak_batal'>('all');
   const [bookingRegionFilter, setBookingRegionFilter] = useState<string>('Semua Wilayah');
   const [bookingCategoryFilter, setBookingCategoryFilter] = useState<string>('all');
   const [bookingDateFilter, setBookingDateFilter] = useState<string>('');
@@ -301,6 +304,83 @@ export const AdminView: React.FC = () => {
   const [notifTargetRole, setNotifTargetRole] = useState<'all' | 'user' | 'admin'>('user');
   const [notifType, setNotifType] = useState<'recommendation' | 'system' | 'place'>('system');
   const [isSendingNotif, setIsSendingNotif] = useState(false);
+
+  // User Management Edit & Delete Modal States
+  const [editingUser, setEditingUser] = useState<UserAccount | null>(null);
+  const [userToDelete, setUserToDelete] = useState<UserAccount | null>(null);
+  const [userFormName, setUserFormName] = useState('');
+  const [userFormEmail, setUserFormEmail] = useState('');
+  const [userFormRole, setUserFormRole] = useState<'user' | 'admin'>('user');
+  const [userFormOccupation, setUserFormOccupation] = useState('');
+  const [userFormPhone, setUserFormPhone] = useState('');
+  const [userFormError, setUserFormError] = useState<string | null>(null);
+  const [isSavingUser, setIsSavingUser] = useState(false);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
+
+  const openEditUserModal = (targetUser: UserAccount) => {
+    setEditingUser(targetUser);
+    setUserFormName(targetUser.name);
+    setUserFormEmail(targetUser.email);
+    setUserFormRole(targetUser.role);
+    setUserFormOccupation(targetUser.occupation || '');
+    setUserFormPhone(targetUser.phone || '');
+    setUserFormError(null);
+  };
+
+  const handleSaveUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser || isSavingUser) return;
+
+    const trimmedName = userFormName.trim();
+    const trimmedEmail = userFormEmail.trim().toLowerCase();
+    const trimmedOccupation = userFormOccupation.trim();
+    const trimmedPhone = userFormPhone.trim();
+
+    if (trimmedName.length < 2) {
+      setUserFormError('Nama lengkap minimal 2 karakter.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setUserFormError('Format email tidak valid.');
+      return;
+    }
+    if (trimmedPhone.length > 0 && !/^[0-9+\-\s()]{8,25}$/.test(trimmedPhone)) {
+      setUserFormError('Nomor telepon harus terdiri dari 8–25 digit angka.');
+      return;
+    }
+
+    setUserFormError(null);
+    setIsSavingUser(true);
+    try {
+      const result = await updateAdminUser(editingUser.id, {
+        name: trimmedName,
+        email: trimmedEmail,
+        role: userFormRole,
+        occupation: trimmedOccupation,
+        phone: trimmedPhone,
+      });
+      if (result.ok) {
+        setEditingUser(null);
+      } else {
+        setUserFormError(result.error || 'Gagal menyimpan perubahan data pengguna.');
+      }
+    } finally {
+      setIsSavingUser(false);
+    }
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (!userToDelete || isDeletingUser) return;
+    setIsDeletingUser(true);
+    try {
+      const deleted = await deleteAdminUser(userToDelete.id);
+      if (deleted) {
+        setUserToDelete(null);
+      }
+    } finally {
+      setIsDeletingUser(false);
+    }
+  };
 
   // Sync deep-link target booking from notification clicks
   useEffect(() => {
@@ -707,6 +787,8 @@ export const AdminView: React.FC = () => {
           if (b.status !== 'belum_dibooking' && b.status !== 'menunggu_konfirmasi') return false;
         } else if (bookingStatusFilter === 'sudah_dibooking') {
           if (b.status !== 'sudah_dibooking' && b.status !== 'dikonfirmasi') return false;
+        } else if (bookingStatusFilter === 'ditolak_batal') {
+          if (b.status !== 'ditolak' && b.status !== 'dibatalkan') return false;
         } else if (b.status !== bookingStatusFilter) {
           return false;
         }
@@ -1004,15 +1086,6 @@ export const AdminView: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap shrink-0">
-            <button
-              type="button"
-              onClick={() => openAddPlaceModal()}
-              className="px-4 py-2 text-xs font-bold text-white bg-[#15803D] hover:bg-[#166534] rounded-xl transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Tambah Tempat</span>
-            </button>
-
             <button
               type="button"
               onClick={() => setIsNotificationOpen(true)}
@@ -2155,29 +2228,74 @@ export const AdminView: React.FC = () => {
                   <th className="px-4 py-3">Peran</th>
                   <th className="px-4 py-3">Profesi</th>
                   <th className="px-4 py-3">Favorit</th>
-                  <th className="px-5 py-3 text-right">Bergabung</th>
+                  <th className="px-4 py-3 text-right">Bergabung</th>
+                  <th className="px-5 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {users.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="px-5 py-3.5 font-bold text-slate-900 whitespace-nowrap">{u.name}</td>
-                    <td className="px-4 py-3.5 text-slate-600 font-mono text-[11px] whitespace-nowrap">{u.email}</td>
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      <span className={`inline-flex items-center gap-1 text-[11px] font-bold ${
-                        u.role === 'admin' ? 'text-blue-700' : 'text-emerald-700'
-                      }`}>
-                        {u.role === 'admin' ? <ShieldCheck className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
-                        <span>{u.role === 'admin' ? 'Admin' : 'Pengguna'}</span>
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 text-slate-600">{u.occupation || '-'}</td>
-                    <td className="px-4 py-3.5 font-mono tabular-nums font-semibold text-slate-700 whitespace-nowrap">
-                      {u.favorites.length} tempat
-                    </td>
-                    <td className="px-5 py-3.5 text-slate-500 font-mono tabular-nums text-right whitespace-nowrap">{u.createdAt}</td>
-                  </tr>
-                ))}
+                {users.map((u) => {
+                  const isCurrentAdmin = currentUser?.id === u.id;
+                  return (
+                    <tr key={u.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="px-5 py-3.5 font-bold text-slate-900 whitespace-nowrap">
+                        <div className="flex items-center gap-2">
+                          <span>{u.name}</span>
+                          {isCurrentAdmin && (
+                            <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded-md">
+                              Anda
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 text-slate-600 font-mono text-[11px] whitespace-nowrap">
+                        <div>{u.email}</div>
+                        {u.phone && (
+                          <div className="text-[10px] text-slate-400 mt-0.5">{u.phone}</div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span className={`inline-flex items-center gap-1 text-[11px] font-bold ${
+                          u.role === 'admin' ? 'text-blue-700' : 'text-emerald-700'
+                        }`}>
+                          {u.role === 'admin' ? <ShieldCheck className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
+                          <span>{u.role === 'admin' ? 'Admin' : 'Pengguna'}</span>
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 text-slate-600">{u.occupation || '-'}</td>
+                      <td className="px-4 py-3.5 font-mono tabular-nums font-semibold text-slate-700 whitespace-nowrap">
+                        {u.favorites.length} tempat
+                      </td>
+                      <td className="px-4 py-3.5 text-slate-500 font-mono tabular-nums text-right whitespace-nowrap">{u.createdAt}</td>
+                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditUserModal(u)}
+                            title={`Edit ${u.name}`}
+                            aria-label={`Edit ${u.name}`}
+                            className="p-2 rounded-lg text-blue-600 hover:bg-blue-50 border border-transparent hover:border-blue-200 transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isCurrentAdmin}
+                            onClick={() => !isCurrentAdmin && setUserToDelete(u)}
+                            title={isCurrentAdmin ? 'Akun yang sedang aktif tidak dapat dihapus' : `Hapus ${u.name}`}
+                            aria-label={`Hapus ${u.name}`}
+                            className={`p-2 rounded-lg border border-transparent transition-colors ${
+                              isCurrentAdmin
+                                ? 'text-slate-300 cursor-not-allowed'
+                                : 'text-rose-600 hover:bg-rose-50 hover:border-rose-200 cursor-pointer'
+                            }`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -2465,9 +2583,14 @@ export const AdminView: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <button
               type="button"
-              onClick={() => setBookingStatusFilter('all')}
-              className={`text-left bg-white p-4 rounded-2xl border transition-colors cursor-pointer ${
-                bookingStatusFilter === 'all' ? 'border-slate-900 ring-1 ring-slate-900/10' : 'border-slate-200/90 hover:border-slate-300'
+              onClick={() => {
+                setBookingStatusFilter('all');
+                bookingTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }}
+              className={`text-left bg-white p-4 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${
+                bookingStatusFilter === 'all'
+                  ? 'border-slate-900 ring-2 ring-slate-900/15 shadow-sm'
+                  : 'border-slate-200/90 hover:border-slate-300'
               }`}
             >
               <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
@@ -2477,14 +2600,21 @@ export const AdminView: React.FC = () => {
               <div className="text-2xl font-extrabold text-slate-900 mt-1.5 font-mono tabular-nums">
                 {bookingStats.total}
               </div>
-              <span className="text-[11px] text-slate-400 mt-0.5 block">Semua masuk</span>
+              <span className="text-[11px] text-slate-400 mt-0.5 block">
+                {bookingStatusFilter === 'all' ? 'Semua masuk · Aktif' : 'Semua masuk'}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setBookingStatusFilter('belum_dibooking')}
-              className={`text-left bg-white p-4 rounded-2xl border transition-colors cursor-pointer ${
-                bookingStatusFilter === 'belum_dibooking' ? 'border-amber-500 ring-1 ring-amber-500/20' : 'border-amber-200/90 hover:border-amber-400'
+              onClick={() => {
+                setBookingStatusFilter((prev) => (prev === 'belum_dibooking' ? 'all' : 'belum_dibooking'));
+                bookingTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }}
+              className={`text-left bg-white p-4 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${
+                bookingStatusFilter === 'belum_dibooking'
+                  ? 'border-amber-500 ring-2 ring-amber-500/20 shadow-sm'
+                  : 'border-amber-200/90 hover:border-amber-400'
               }`}
             >
               <div className="flex items-center justify-between text-amber-800 text-xs font-semibold">
@@ -2494,14 +2624,21 @@ export const AdminView: React.FC = () => {
               <div className="text-2xl font-extrabold text-amber-900 mt-1.5 font-mono tabular-nums">
                 {bookingStats.belumDibooking}
               </div>
-              <span className="text-[11px] text-amber-700/80 mt-0.5 block">Antrean baru</span>
+              <span className="text-[11px] text-amber-700/80 mt-0.5 block">
+                {bookingStatusFilter === 'belum_dibooking' ? 'Filter aktif · Klik reset' : 'Antrean baru'}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setBookingStatusFilter('sedang_diproses')}
-              className={`text-left bg-white p-4 rounded-2xl border transition-colors cursor-pointer ${
-                bookingStatusFilter === 'sedang_diproses' ? 'border-sky-500 ring-1 ring-sky-500/20' : 'border-sky-200/90 hover:border-sky-400'
+              onClick={() => {
+                setBookingStatusFilter((prev) => (prev === 'sedang_diproses' ? 'all' : 'sedang_diproses'));
+                bookingTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }}
+              className={`text-left bg-white p-4 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${
+                bookingStatusFilter === 'sedang_diproses'
+                  ? 'border-sky-500 ring-2 ring-sky-500/20 shadow-sm'
+                  : 'border-sky-200/90 hover:border-sky-400'
               }`}
             >
               <div className="flex items-center justify-between text-sky-800 text-xs font-semibold">
@@ -2511,14 +2648,21 @@ export const AdminView: React.FC = () => {
               <div className="text-2xl font-extrabold text-sky-900 mt-1.5 font-mono tabular-nums">
                 {bookingStats.sedangDiproses}
               </div>
-              <span className="text-[11px] text-sky-700/80 mt-0.5 block">Cek kuota</span>
+              <span className="text-[11px] text-sky-700/80 mt-0.5 block">
+                {bookingStatusFilter === 'sedang_diproses' ? 'Filter aktif · Klik reset' : 'Cek kuota'}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setBookingStatusFilter('sudah_dibooking')}
-              className={`text-left bg-white p-4 rounded-2xl border transition-colors cursor-pointer ${
-                bookingStatusFilter === 'sudah_dibooking' ? 'border-emerald-500 ring-1 ring-emerald-500/20' : 'border-emerald-200/90 hover:border-emerald-400'
+              onClick={() => {
+                setBookingStatusFilter((prev) => (prev === 'sudah_dibooking' ? 'all' : 'sudah_dibooking'));
+                bookingTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }}
+              className={`text-left bg-white p-4 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${
+                bookingStatusFilter === 'sudah_dibooking'
+                  ? 'border-emerald-500 ring-2 ring-emerald-500/20 shadow-sm'
+                  : 'border-emerald-200/90 hover:border-emerald-400'
               }`}
             >
               <div className="flex items-center justify-between text-emerald-800 text-xs font-semibold">
@@ -2528,14 +2672,21 @@ export const AdminView: React.FC = () => {
               <div className="text-2xl font-extrabold text-emerald-900 mt-1.5 font-mono tabular-nums">
                 {bookingStats.sudahDibooking}
               </div>
-              <span className="text-[11px] text-emerald-700/80 mt-0.5 block">Tiket aktif</span>
+              <span className="text-[11px] text-emerald-700/80 mt-0.5 block">
+                {bookingStatusFilter === 'sudah_dibooking' ? 'Filter aktif · Klik reset' : 'Tiket aktif'}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setBookingStatusFilter('ditolak')}
-              className={`text-left bg-white p-4 rounded-2xl border transition-colors cursor-pointer ${
-                bookingStatusFilter === 'ditolak' ? 'border-rose-500 ring-1 ring-rose-500/20' : 'border-rose-200/90 hover:border-rose-400'
+              onClick={() => {
+                setBookingStatusFilter((prev) => (prev === 'ditolak_batal' ? 'all' : 'ditolak_batal'));
+                bookingTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }}
+              className={`text-left bg-white p-4 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${
+                bookingStatusFilter === 'ditolak_batal' || bookingStatusFilter === 'ditolak' || bookingStatusFilter === 'dibatalkan'
+                  ? 'border-rose-500 ring-2 ring-rose-500/20 shadow-sm'
+                  : 'border-rose-200/90 hover:border-rose-400'
               }`}
             >
               <div className="flex items-center justify-between text-rose-800 text-xs font-semibold">
@@ -2545,14 +2696,21 @@ export const AdminView: React.FC = () => {
               <div className="text-2xl font-extrabold text-rose-900 mt-1.5 font-mono tabular-nums">
                 {bookingStats.ditolakDibatalkan}
               </div>
-              <span className="text-[11px] text-rose-700/80 mt-0.5 block">Tidak valid</span>
+              <span className="text-[11px] text-rose-700/80 mt-0.5 block">
+                {bookingStatusFilter === 'ditolak_batal' ? 'Filter aktif · Klik reset' : 'Tidak valid'}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setBookingStatusFilter('selesai')}
-              className={`text-left bg-white p-4 rounded-2xl border transition-colors cursor-pointer ${
-                bookingStatusFilter === 'selesai' ? 'border-slate-500 ring-1 ring-slate-500/20' : 'border-slate-200/90 hover:border-slate-300'
+              onClick={() => {
+                setBookingStatusFilter((prev) => (prev === 'selesai' ? 'all' : 'selesai'));
+                bookingTableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              }}
+              className={`text-left bg-white p-4 rounded-2xl border transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] ${
+                bookingStatusFilter === 'selesai'
+                  ? 'border-slate-500 ring-2 ring-slate-500/20 shadow-sm'
+                  : 'border-slate-200/90 hover:border-slate-300'
               }`}
             >
               <div className="flex items-center justify-between text-slate-600 text-xs font-semibold">
@@ -2562,18 +2720,14 @@ export const AdminView: React.FC = () => {
               <div className="text-2xl font-extrabold text-slate-800 mt-1.5 font-mono tabular-nums">
                 {bookingStats.selesai}
               </div>
-              <span className="text-[11px] text-slate-400 mt-0.5 block">Terlaksana</span>
+              <span className="text-[11px] text-slate-400 mt-0.5 block">
+                {bookingStatusFilter === 'selesai' ? 'Filter aktif · Klik reset' : 'Terlaksana'}
+              </span>
             </button>
           </div>
 
-          {/* Diagram Crypto Biaya Bulanan & Jadwal Pembayaran */}
-          <AdminRevenueCryptoChart
-            bookings={bookings}
-            onSelectBooking={(bkg) => setSelectedAdminBooking(bkg)}
-          />
-
           {/* Filter & Pencarian Bar */}
-          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 space-y-3">
+          <div ref={bookingTableRef} className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/90 space-y-3 scroll-mt-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <div className="space-y-1 lg:col-span-2">
                 <label className="text-[11px] font-bold text-slate-700">Cari Kode / Pemesan / Tempat</label>
@@ -2593,15 +2747,16 @@ export const AdminView: React.FC = () => {
                 <label className="text-[11px] font-bold text-slate-700">Status Booking</label>
                 <select
                   value={bookingStatusFilter}
-                  onChange={(e) => setBookingStatusFilter(e.target.value as any)}
+                  onChange={(e) => setBookingStatusFilter(e.target.value as 'all' | BookingStatus | 'ditolak_batal')}
                   className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none text-slate-900 font-medium cursor-pointer"
                 >
                   <option value="all">Semua Status</option>
                   <option value="belum_dibooking">Belum Dibooking</option>
                   <option value="sedang_diproses">Sedang Diproses</option>
                   <option value="sudah_dibooking">Sudah Dibooking</option>
-                  <option value="ditolak">Ditolak</option>
-                  <option value="dibatalkan">Dibatalkan</option>
+                  <option value="ditolak_batal">Ditolak / Dibatalkan</option>
+                  <option value="ditolak">Hanya Ditolak</option>
+                  <option value="dibatalkan">Hanya Dibatalkan</option>
                   <option value="selesai">Selesai</option>
                 </select>
               </div>
@@ -2658,7 +2813,7 @@ export const AdminView: React.FC = () => {
               <div>
                 <h3 className="text-sm font-bold text-slate-900">Daftar Reservasi Kunjungan</h3>
                 <p className="text-xs text-slate-500">
-                  Kelola permohonan kunjungan publik di seluruh wilayah Jakarta
+                  Klik gambar tempat, baris tabel, atau ikon mata untuk melihat detail pemesan
                 </p>
               </div>
               <span className="text-xs font-mono tabular-nums font-bold text-slate-600">
@@ -2694,7 +2849,11 @@ export const AdminView: React.FC = () => {
                   <tbody className="divide-y divide-slate-100 text-slate-700">
                     {filteredAdminBookings.map((bkg) => {
                       return (
-                        <tr key={bkg.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr
+                          key={bkg.id}
+                          onClick={() => setSelectedAdminBooking(bkg)}
+                          className="hover:bg-slate-50/90 transition-colors cursor-pointer"
+                        >
                           <td className="py-3.5 px-4 font-mono tabular-nums font-extrabold text-blue-700 whitespace-nowrap">
                             {bkg.bookingCode}
                           </td>
@@ -2704,11 +2863,26 @@ export const AdminView: React.FC = () => {
                             <span className="text-[11px] text-slate-500 font-mono block">{bkg.userPhone}</span>
                           </td>
 
-                          <td className="py-3.5 px-4 min-w-[200px]">
-                            <span className="font-bold text-slate-900 block line-clamp-1">{bkg.placeName}</span>
-                            <span className="text-[11px] text-slate-500 block capitalize">
-                              {bkg.placeCategory} · {bkg.placeRegion}
-                            </span>
+                          <td className="py-3.5 px-4 min-w-[230px]">
+                            <div className="flex items-center gap-3">
+                              <img
+                                src={bkg.placeImageUrl || TEBET_ECO_PARK_IMAGE}
+                                alt={bkg.placeName}
+                                referrerPolicy="no-referrer"
+                                onError={(e) => {
+                                  e.currentTarget.src = TEBET_ECO_PARK_IMAGE;
+                                }}
+                                className="w-10 h-10 rounded-xl object-cover shrink-0 border border-slate-200/80 hover:scale-105 transition-transform"
+                              />
+                              <div className="min-w-0">
+                                <span className="font-bold text-slate-900 block line-clamp-1 hover:text-blue-700 transition-colors">
+                                  {bkg.placeName}
+                                </span>
+                                <span className="text-[11px] text-slate-500 block capitalize">
+                                  {bkg.placeCategory} · {bkg.placeRegion}
+                                </span>
+                              </div>
+                            </div>
                           </td>
 
                           <td className="py-3.5 px-4 whitespace-nowrap">
@@ -2768,7 +2942,7 @@ export const AdminView: React.FC = () => {
                             )}
                           </td>
 
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                             <div className="flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
@@ -2898,6 +3072,12 @@ export const AdminView: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* Diagram Crypto Biaya Bulanan & Jadwal Pembayaran */}
+          <AdminRevenueCryptoChart
+            bookings={bookings}
+            onSelectBooking={(bkg) => setSelectedAdminBooking(bkg)}
+          />
         </div>
       )}
 
@@ -3963,6 +4143,199 @@ export const AdminView: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL FORM: EDIT DATA PENGGUNA                                            */}
+      {/* ========================================================================= */}
+      {editingUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200 overflow-y-auto"
+          onClick={() => !isSavingUser && setEditingUser(null)}
+        >
+          <div
+            className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center">
+                  <Edit3 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Edit Data Pengguna</h3>
+                  <p className="text-[11px] text-slate-500 font-mono">
+                    Bergabung {editingUser.createdAt} • {editingUser.favorites.length} favorit
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingUser}
+                onClick={() => setEditingUser(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                aria-label="Tutup modal edit pengguna"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveUser} className="p-6 space-y-4">
+              {userFormError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{userFormError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Nama Lengkap *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={userFormName}
+                  onChange={(e) => setUserFormName(e.target.value)}
+                  placeholder="Nama lengkap pengguna"
+                  className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Email *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={userFormEmail}
+                  onChange={(e) => setUserFormEmail(e.target.value)}
+                  placeholder="nama@email.com"
+                  className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-900 font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Peran Akun *
+                  </label>
+                  <select
+                    value={userFormRole}
+                    disabled={editingUser.id === currentUser?.id}
+                    onChange={(e) => setUserFormRole(e.target.value as 'user' | 'admin')}
+                    className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 font-semibold text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <option value="user">Pengguna</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                  {editingUser.id === currentUser?.id && (
+                    <p className="text-[10px] text-slate-500 mt-1">
+                      Peran akun admin yang sedang login tidak dapat diturunkan.
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Nomor Telepon
+                  </label>
+                  <input
+                    type="tel"
+                    value={userFormPhone}
+                    onChange={(e) => setUserFormPhone(e.target.value)}
+                    placeholder="Contoh: 081234567890"
+                    className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-900 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Profesi / Pekerjaan
+                </label>
+                <input
+                  type="text"
+                  value={userFormOccupation}
+                  onChange={(e) => setUserFormOccupation(e.target.value)}
+                  placeholder="Contoh: Mahasiswa, Karyawan Swasta, Masyarakat Umum"
+                  className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-900"
+                />
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={isSavingUser}
+                  onClick={() => setEditingUser(null)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingUser}
+                  className="px-5 py-2.5 rounded-xl bg-[#15803D] hover:bg-[#166534] disabled:opacity-60 text-xs font-bold text-white shadow-sm transition-colors cursor-pointer"
+                >
+                  {isSavingUser ? 'Menyimpan...' : 'Simpan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL DIALOG: DELETE USER CONFIRMATION                                    */}
+      {/* ========================================================================= */}
+      {userToDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200"
+          onClick={() => !isDeletingUser && setUserToDelete(null)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+              <Trash2 className="w-6 h-6" />
+            </div>
+
+            <div className="text-center space-y-1.5">
+              <h3 className="text-base font-bold text-slate-900">
+                Hapus Akun Pengguna?
+              </h3>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Apakah Anda yakin ingin menghapus akun{' '}
+                <strong className="text-slate-800">&ldquo;{userToDelete.name}&rdquo;</strong>{' '}
+                (<span className="font-mono text-[11px]">{userToDelete.email}</span>)?
+              </p>
+              <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/80 rounded-xl px-3 py-2">
+                Akun yang masih memiliki riwayat reservasi/booking akan terlindungi dan tidak dapat dihapus demi menjaga integritas data.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingUser}
+                onClick={() => setUserToDelete(null)}
+                className="py-2.5 px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingUser}
+                onClick={handleConfirmDeleteUser}
+                className="py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-xs font-bold text-white transition-colors cursor-pointer shadow-sm shadow-rose-600/20"
+              >
+                {isDeletingUser ? 'Menghapus...' : 'Hapus'}
+              </button>
+            </div>
           </div>
         </div>
       )}
