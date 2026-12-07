@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { Place, CategoryInfo, CategoryId, JakartaRegion, BookingRecord, BookingStatus, User as UserAccount } from '../types';
 import { AdminRevenueCryptoChart } from '../components/AdminRevenueCryptoChart';
+import { AdminMyWorkspace } from '../components/AdminMyWorkspace';
 import { JaveraLogo } from '../components/JaveraLogo';
 import { 
   ShieldCheck, 
@@ -3085,65 +3086,78 @@ export const AdminView: React.FC = () => {
       {/* TAB 6: PENGATURAN ADMIN & AKUN                                            */}
       {/* ========================================================================= */}
       {activeAdminTab === 'settings' && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs">
-            <h2 className="text-lg font-extrabold text-[#0B2545] tracking-tight">
-              Pengaturan Panel & Akun Administrator
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              Kelola informasi akun pengelola, pratinjau halaman publik, dan pemeliharaan data sampel.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 space-y-4 shadow-2xs">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#0284C7] to-[#15803D] text-white font-bold text-lg flex items-center justify-center shrink-0">
-                  {currentUser.name.charAt(0).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm font-bold text-[#0B2545] truncate">{currentUser.name}</h3>
-                  <p className="text-xs text-slate-500 font-mono truncate">{currentUser.email}</p>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => navigatePage('profile')}
-                  className="px-4 py-2 bg-[#0F766E] hover:bg-[#0D635C] text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
-                >
-                  Ubah Kata Sandi & Profil
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigatePage('home')}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
-                >
-                  Lihat Beranda Publik
-                </button>
-              </div>
+        <div className="space-y-6">
+          <div id="admin-account-settings" className="space-y-5 scroll-mt-6">
+            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs">
+              <h2 className="text-lg font-extrabold text-[#0B2545] tracking-tight">
+                Pengaturan Panel & Akun Administrator
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Kelola informasi akun pengelola, pratinjau halaman publik, dan pemeliharaan data sampel.
+              </p>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 space-y-4 shadow-2xs">
-              <div>
-                <h3 className="text-sm font-bold text-[#0B2545]">Pemeliharaan Data Sampel</h3>
-                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                  Kembalikan data tempat, kategori, dan ulasan ke koleksi bawaan Javera jika diperlukan saat pengujian atau kurasi ulang.
-                </p>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 space-y-4 shadow-2xs">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#0284C7] to-[#15803D] text-white font-bold text-lg flex items-center justify-center shrink-0">
+                    {currentUser.name.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-bold text-[#0B2545] truncate">{currentUser.name}</h3>
+                    <p className="text-xs text-slate-500 font-mono truncate">{currentUser.email}</p>
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => navigatePage('profile')}
+                    className="px-4 py-2 bg-[#0F766E] hover:bg-[#0D635C] text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                  >
+                    Ubah Kata Sandi & Profil
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigatePage('home')}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+                  >
+                    Lihat Beranda Publik
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={resetAllDataToDefault}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset ke Data Sampel Awal</span>
-                </button>
+
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 space-y-4 shadow-2xs">
+                <div>
+                  <h3 className="text-sm font-bold text-[#0B2545]">Pemeliharaan Data Sampel</h3>
+                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                    Kembalikan data tempat, kategori, dan ulasan ke koleksi bawaan Javera jika diperlukan saat pengujian atau kurasi ulang.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={resetAllDataToDefault}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Reset ke Data Sampel Awal</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
+
+          <AdminMyWorkspace
+            currentUser={currentUser}
+            onNavigateTab={handleSidebarSelect}
+            onFocusAccountSettings={() => {
+              document.getElementById('admin-account-settings')?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'start',
+              });
+            }}
+          />
         </div>
       )}
 
